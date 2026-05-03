@@ -49,7 +49,8 @@ def athlete_main_kb() -> ReplyKeyboardMarkup:
     rows = [
         [KeyboardButton(text="📋 План"), KeyboardButton(text="📓 Журнал")],
         [KeyboardButton(text="💪 Самочувствие"), KeyboardButton(text="🍎 Питание")],
-        [KeyboardButton(text="🔗 Strava"), KeyboardButton(text="💳 Подписка")],
+        [KeyboardButton(text="👨‍🏫 Тренер"), KeyboardButton(text="🔗 Strava")],
+        [KeyboardButton(text="💳 Подписка")],
     ]
     if config.WEBAPP_PUBLIC_URL.startswith("https"):
         rows.append([
@@ -68,18 +69,21 @@ def athlete_main_kb() -> ReplyKeyboardMarkup:
 
 ---
 
+Кнопка «👨‍🏫 Тренер» запускает сценарий выбора тренера по `coach_key`: спортсмен вводит ID тренера, а тренеру уходит заявка на принятие.
+
 ### Главное меню тренера
 
 ```python
 def coach_main_kb() -> ReplyKeyboardMarkup:
     rows = [
         [KeyboardButton(text="👥 Спортсмены"), KeyboardButton(text="⚙️ Настройки бота")],
-        [KeyboardButton(text="📊 Статистика"), KeyboardButton(text="💰 Оплаты")],
-        [KeyboardButton(text="📝 Базовая программа"), KeyboardButton(text="📣 Рассылка")],
+        [KeyboardButton(text="📥 Заявки"), KeyboardButton(text="📊 Статистика")],
+        [KeyboardButton(text="💰 Оплаты")],
+        [KeyboardButton(text="📝 Методика"), KeyboardButton(text="📣 Рассылка")],
     ]
     ...
 ```
-Аналогично, но для тренера — другие кнопки.
+Аналогично, но для тренера — другие кнопки: список спортсменов, заявки, настройки, статистика, оплаты, методика и рассылка.
 
 ---
 

@@ -59,7 +59,7 @@ class AppConfig:
       • Strava (client_id/secret, redirect_uri)
       • Telegram Payments (provider_token)
       • WebApp (URL мини-приложения + порт FastAPI)
-      • Логи и пути (fonts, logs)
+      • Логи
     """
 
     # ── Провайдер LLM: groq | openrouter ─────────────────────
@@ -140,11 +140,6 @@ class AppConfig:
     APP_TITLE: str = "AI Coach — Telegram + WebApp"
     APP_VERSION: str = "3.0.0"
 
-    # ── Шрифты для PDF (из legacy-ядра) ──────────────────────
-    FONT_DIR: str = "fonts"
-    FONT_REGULAR: str = "fonts/DejaVuSans.ttf"
-    FONT_BOLD: str = "fonts/DejaVuSans-Bold.ttf"
-
     # ── Метрики ──────────────────────────────────────────────
     WELLNESS_FATIGUE_WEIGHT: float = 5.0
     WELLNESS_SLEEP_WEIGHT: float = 5.0
@@ -195,7 +190,7 @@ class AppConfig:
             key_name = "OPENROUTER_API_KEY" if self.LLM_PROVIDER == "openrouter" else "GROQ_API_KEY"
             raise ValueError(
                 f"API-ключ LLM не задан. Укажите {key_name} в .env "
-                f"(см. .env.example)."
+                f"или в переменных окружения."
             )
 
         # Telegram-токен (без него бот не запустится,

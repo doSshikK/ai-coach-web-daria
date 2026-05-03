@@ -4,21 +4,21 @@
 
 Обрабатывает весь «путь спортсмена»:
 1. **Анкета** (онбординг): возраст → спорт → уровень → цель → кол-во тренировок
-2. **Кнопки главного меню**: 📋 План, 🍎 Питание, 💪 Самочувствие
-3. **Команды**: `/plan`, `/nutrition`, `/checkin`
+2. **Выбор тренера**: спортсмен вводит `coach_key`, тренеру уходит заявка
+3. **Кнопки главного меню**: 📋 План, 🍎 Питание, 💪 Самочувствие, 👨‍🏫 Тренер
+4. **Команды**: `/coach`, `/plan`, `/nutrition`, `/checkin`
 
 ## Код с объяснениями
 
 ### Константы — варианты ответов
 
 ```python
-SPORTS = ["Бег", "Плавание", "Велоспорт", "Футбол",
-          "Баскетбол", "Тяжёлая атлетика", "Теннис", "Другое"]
+SPORTS = ["Бег", "Плавание", "Баскетбол", "Велосипед"]
 LEVELS = ["Начинающий", "Любитель", "Полупрофессионал", "Профессионал"]
 GOALS = ["Похудение", "Набор мышечной массы", "Выносливость",
          "Подготовка к соревнованиям", "Общая физическая форма"]
 ```
-Заранее определённые списки вариантов для inline-кнопок анкеты.
+Заранее определённые списки вариантов для inline-кнопок анкеты. В проекте оставлены только 4 вида спорта: бег, плавание, баскетбол и велосипед.
 
 ### Вспомогательная функция клавиатуры
 
@@ -113,7 +113,11 @@ async def ob_sessions(message: Message, state: FSMContext, user: User) -> None:
         )
     
     await state.clear()
-    await message.answer("Отлично, анкета сохранена! 💪\n...", reply_markup=athlete_main_kb())
+    await message.answer(
+        "Отлично, анкета сохранена! 💪\n"
+        "Теперь выбери тренера через кнопку «👨‍🏫 Тренер» или команду /coach.",
+        reply_markup=athlete_main_kb(),
+    )
 ```
 - `state.get_data()` — получаем все сохранённые шаги (age, sport, level, goal)
 - Сохраняем всё в БД одним вызовом `update_athlete_profile()`
@@ -121,24 +125,50 @@ async def ob_sessions(message: Message, state: FSMContext, user: User) -> None:
 
 ---
 
+### Выбор тренера
+
+```python
+@router.message(F.text == "👨‍🏫 Тренер")
+@router.message(Command("coach"))
+async def cmd_choose_coach(message, state, user):
+    await message.answer("Введи ID тренера.")
+    await state.set_state(CoachJoinFlow.waiting_coach_key)
+```
+Спортсмен вводит уникальный ID тренера (`coach_key`). Этот ключ тренер видит в `/settings`.
+
+```python
+coach = await find_coach_by_key(s, key)
+req = await create_coach_join_request(s, athlete.id, coach.id)
+```
+- `find_coach_by_key()` ищет тренера по `coach_key` или названию бренда.
+- `create_coach_join_request()` создаёт заявку со статусом `pending`.
+- Тренеру отправляется inline-кнопка «Принять / Отклонить».
+- После принятия спортсмен получает welcome-message, а `athlete.coach_id` привязывается к тренеру.
+
+---
+
 ### Команда `/plan`
 
 ```python
 @router.message(F.text == "📋 План")
-async def btn_plan(message: Message, user: User) -> None:
-    await _plan_flow(message, user, weeks=1)
-
 @router.message(Command("plan"))
-async def cmd_plan(message: Message, user: User) -> None:
+async def cmd_plan(message: Message, state: FSMContext, user: User) -> None:
     parts = (message.text or "").split()
-    weeks = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
-    await _plan_flow(message, user, weeks=max(1, min(4, weeks)))
+    if len(parts) > 1 and parts[1].isdigit():
+        await state.update_data(plan_weeks=max(1, min(4, int(parts[1]))))
+        await _generate_plan(message, state, user)
+        return
+
+    await message.answer("На сколько недель составить план?", reply_markup=...)
+    await state.set_state(PlanQuestionnaire.waiting_weeks)
 ```
-Два обработчика ведут в одну функцию `_plan_flow()`. `/plan 2` → на 2 недели.
+Кнопка и команда ведут в один handler. `/plan 2` сразу запускает генерацию на 2 недели, без дополнительного вопроса.
 
 ```python
-async def _plan_flow(message, user, weeks):
+async def _generate_plan(message, state, user):
     ...
+    data = await state.get_data()
+    weeks = data.get("plan_weeks", 1)
     await message.answer("⏳ Формирую план…")
     
     response = await run_agent(
@@ -148,17 +178,20 @@ async def _plan_flow(message, user, weeks):
         base_program=base_program,
     )
     
+    workouts = extract_plan_workouts(response)
+
     # Сохраняем план в БД
     async with get_session() as s:
-        await add_plan(s, athlete.id, title=..., content=response, weeks=weeks)
+        await add_plan(s, athlete.id, title=..., content=response, weeks=weeks, workouts=workouts)
     
-    for part in chunk_text(response):
+    for part in chunk_text(format_for_telegram(response)):
         await message.answer(part)
 ```
 1. Показываем «⏳ подождите»
 2. Вызываем LLM-агент → он генерирует план
-3. Сохраняем план в таблицу `plans`
-4. Разбиваем на куски и отправляем
+3. `extract_plan_workouts()` разбирает текст на отдельные тренировки: неделя, день, тип, дата, содержание
+4. `add_plan(..., workouts=workouts)` сохраняет полный текст в `plans`, а каждую тренировку — отдельной строкой `plan_workouts`
+5. `format_for_telegram()` убирает Markdown-таблицы вида `|---|---|` и превращает их в списки, чтобы текст нормально читался в Telegram
 
 ---
 
@@ -170,8 +203,9 @@ async def _plan_flow(message, user, weeks):
 async def cmd_nutrition(message, user):
     ...
     response = await run_agent("Дай рекомендации по питанию...", athlete={...})
+    await add_nutrition_plan(s, athlete.id, title=..., content=response)
 ```
-Аналогично плану, но другой инструмент агента (`nutrition_recommendation`).
+Аналогично плану, но другой инструмент агента (`nutrition_recommendation`). Ответ сохраняется в `nutrition_plans`, поэтому тренер видит последние рекомендации по питанию в карточке спортсмена.
 
 ```python
 @router.message(F.text == "💪 Самочувствие")
@@ -187,4 +221,4 @@ async def cmd_checkin(message, state, user):
 
 - **Двойная декорация** `@router.message(F.text == "📋 План")` + `@router.message(Command("plan"))` — один handler на два разных триггера
 - **FSM через state.update_data()** — накапливаем данные по шагам, в конце сохраняем всё сразу
-- **Разделение логики**: handler → `_plan_flow()` — вынесено в отдельную функцию для переиспользования
+- **Разделение логики**: handler → `_generate_plan()` — вынесено в отдельную функцию для переиспользования

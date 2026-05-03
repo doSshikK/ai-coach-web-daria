@@ -36,18 +36,29 @@ async def set_role(session, user, role) -> None:
     user.role = role
     await session.flush()
     
-    if role == Role.COACH and user.coach is None:
+    if role == Role.COACH:
+        existing_coach = (
+            await session.execute(select(Coach).where(Coach.user_id == user.id))
+        ).scalar_one_or_none()
+        if existing_coach is not None:
+            return
         coach = Coach(user_id=user.id, display_name=user.full_name or "Тренер")
         session.add(coach)
         await session.flush()
-        session.add(CoachConfig(coach_id=coach.id))  # дефолтный конфиг
+        key = await make_unique_coach_key(session, user.full_name or "coach", coach.id)
+        session.add(CoachConfig(coach_id=coach.id, coach_key=key))  # дефолтный конфиг
         await session.flush()
     
-    if role == Role.ATHLETE and user.athlete is None:
+    if role == Role.ATHLETE:
+        existing_athlete = (
+            await session.execute(select(Athlete).where(Athlete.user_id == user.id))
+        ).scalar_one_or_none()
+        if existing_athlete is not None:
+            return
         session.add(Athlete(user_id=user.id, name=user.full_name or "Спортсмен"))
         await session.flush()
 ```
-При установке роли автоматически создаём связанный профиль. Один вызов = всё в одной транзакции.
+При установке роли автоматически создаём связанный профиль. Проверка существующего профиля сделана явным `select`, а не через `user.coach` / `user.athlete`: в async SQLAlchemy lazy-load связей может вызвать `MissingGreenlet`.
 
 ```python
 async def get_user_with_profile(session, telegram_id) -> Optional[User]:
@@ -68,6 +79,21 @@ async def get_user_with_profile(session, telegram_id) -> Optional[User]:
 ---
 
 ### Coach / Config
+
+```python
+def normalize_coach_key(value: str) -> str:
+```
+Приводит ID тренера к безопасному виду: нижний регистр, пробелы и спецсимволы заменяются на `-`. Так тренер может называться «Run Coach», а его ключ будет `run-coach`.
+
+```python
+async def make_unique_coach_key(session, value, coach_id=None) -> str:
+```
+Гарантирует уникальность `coach_key`. Если ключ уже занят, добавляет суффикс: `run-coach-2`, `run-coach-3`.
+
+```python
+async def find_coach_by_key(session, key) -> Optional[Coach]:
+```
+Ищет тренера по введённому спортсменом ID. Используется в сценарии «👨‍🏫 Тренер».
 
 ```python
 async def get_coach_brand(session, coach_id) -> tuple[str, Optional[str]]:
@@ -107,6 +133,25 @@ async def update_coach_config(session, coach_id, **fields) -> CoachConfig:
 
 ---
 
+### Coach Requests
+
+```python
+async def create_coach_join_request(session, athlete_id, coach_id, message="") -> CoachJoinRequest:
+```
+Создаёт заявку спортсмена к тренеру со статусом `pending`. Перед созданием отменяет старые незавершённые заявки спортсмена, чтобы не было нескольких активных запросов одновременно.
+
+```python
+async def resolve_coach_join_request(session, request_id, *, accepted, coach_id=None):
+```
+Тренер принимает или отклоняет заявку. Если `accepted=True`, функция ставит `athlete.coach_id = req.coach_id`. Параметр `coach_id` защищает от принятия чужой заявки.
+
+```python
+async def list_pending_coach_requests(session, coach_id):
+```
+Возвращает список заявок, которые тренер видит через `/requests` или кнопку «📥 Заявки».
+
+---
+
 ### Athletes
 
 ```python
@@ -131,7 +176,23 @@ async def get_athlete_by_telegram_id(session, telegram_id) -> Optional[Athlete]:
 
 ---
 
-### Training Logs
+### Plans / Nutrition / Training Logs
+
+```python
+async def add_plan(session, athlete_id, *, content, title, focus, weeks, workouts=None) -> Plan:
+```
+Сохраняет полный текст плана в `plans`. Если передан список `workouts`, дополнительно создаёт строки `plan_workouts`: неделя, день, дата, тип тренировки, название и содержание.
+
+```python
+async def list_plan_workouts(session, plan_id) -> Sequence[PlanWorkout]:
+async def list_available_plan_workouts(session, athlete_id, limit=12) -> Sequence[PlanWorkout]:
+```
+Первая функция показывает все тренировки конкретного плана. Вторая используется журналом: отдаёт ближайшие доступные тренировки, которые ещё можно отметить.
+
+```python
+async def add_nutrition_plan(session, athlete_id, *, content, title="План питания") -> NutritionPlan:
+```
+Сохраняет сгенерированный план питания, чтобы тренер видел его в карточке спортсмена.
 
 ```python
 async def list_training_logs(session, athlete_id, days=28) -> Sequence[TrainingLog]:
@@ -143,6 +204,16 @@ async def list_training_logs(session, athlete_id, days=28) -> Sequence[TrainingL
     )
 ```
 `timedelta(days=days)` — вычитаем дни от сегодня. `>= since` — только записи не старше N дней.
+
+```python
+async def add_training_log(..., plan_workout_id=None) -> TrainingLog:
+```
+Создаёт запись журнала. Если передан `plan_workout_id`, запись привязывается к тренировке из плана, а статус `PlanWorkout` обновляется на `выполнено`, `частично` или `пропущено`.
+
+```python
+async def find_nearest_plan_workout(session, athlete_id, log_date) -> Optional[PlanWorkout]:
+```
+Используется Strava-синхронизацией: ищет ближайшую запланированную тренировку в окне один день до/после даты активности.
 
 ---
 

@@ -7,8 +7,11 @@
 #   Coach      — роль тренера (1:N у User, но на старте 1:1)
 #   CoachConfig — настройки бота у конкретного тренера
 #                 (название, лого, базовая программа, цены)
+#   CoachJoinRequest — заявка спортсмена на прикрепление к тренеру
 #   Athlete    — спортсмен, закреплённый за тренером
 #   Plan       — тренировочный план спортсмена
+#   PlanWorkout — отдельная тренировка внутри плана
+#   NutritionPlan — сохранённый план питания спортсмена
 #   Session    — фактическая тренировка/результат
 #   TrainingLog — запись журнала (факт vs план, RPE, заметки)
 #   Poll / PollAnswer — опросник (ежедневный, еженедельный)
@@ -100,6 +103,9 @@ class Coach(Base):
         back_populates="coach", uselist=False, cascade="all, delete-orphan"
     )
     payments: Mapped[list["Payment"]] = relationship(back_populates="coach")
+    join_requests: Mapped[list["CoachJoinRequest"]] = relationship(
+        back_populates="coach", cascade="all, delete-orphan"
+    )
 
 
 # ── CoachConfig — кастомизация бота под тренера ───────────────
@@ -121,6 +127,7 @@ class CoachConfig(Base):
 
     # Бренд
     brand_name: Mapped[str] = mapped_column(String(255), default="AI Coach")
+    coach_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     logo_url: Mapped[Optional[str]] = mapped_column(String(1024))
     welcome_message: Mapped[str] = mapped_column(
         Text, default="Привет! Я твой AI-тренер. Спроси меня о плане или восстановлении."
@@ -185,8 +192,17 @@ class Athlete(Base):
 
     user: Mapped[User] = relationship(back_populates="athlete")
     coach: Mapped[Optional[Coach]] = relationship(back_populates="athletes")
+    coach_requests: Mapped[list["CoachJoinRequest"]] = relationship(
+        back_populates="athlete", cascade="all, delete-orphan"
+    )
 
     plans: Mapped[list["Plan"]] = relationship(back_populates="athlete", cascade="all, delete-orphan")
+    nutrition_plans: Mapped[list["NutritionPlan"]] = relationship(
+        back_populates="athlete", cascade="all, delete-orphan"
+    )
+    planned_workouts: Mapped[list["PlanWorkout"]] = relationship(
+        back_populates="athlete", cascade="all, delete-orphan"
+    )
     sessions: Mapped[list["Session"]] = relationship(back_populates="athlete", cascade="all, delete-orphan")
     logs: Mapped[list["TrainingLog"]] = relationship(back_populates="athlete", cascade="all, delete-orphan")
     polls: Mapped[list["Poll"]] = relationship(back_populates="athlete", cascade="all, delete-orphan")
@@ -208,6 +224,55 @@ class Plan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     athlete: Mapped[Athlete] = relationship(back_populates="plans")
+    workouts: Mapped[list["PlanWorkout"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan"
+    )
+
+
+# ── NutritionPlan ────────────────────────────────────────────
+class NutritionPlan(Base):
+    """Сохранённый план питания, который тренер может посмотреть."""
+    __tablename__ = "nutrition_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    athlete_id: Mapped[int] = mapped_column(
+        ForeignKey("athletes.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(255), default="План питания")
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    athlete: Mapped[Athlete] = relationship(back_populates="nutrition_plans")
+
+
+# ── PlanWorkout ──────────────────────────────────────────────
+class PlanWorkout(Base):
+    """Одна запланированная тренировка внутри сгенерированного плана."""
+    __tablename__ = "plan_workouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("plans.id", ondelete="CASCADE"), index=True
+    )
+    athlete_id: Mapped[int] = mapped_column(
+        ForeignKey("athletes.id", ondelete="CASCADE"), index=True
+    )
+
+    week_number: Mapped[int] = mapped_column(Integer, default=1)
+    day_number: Mapped[int] = mapped_column(Integer, default=1)
+    day_name: Mapped[str] = mapped_column(String(32), default="День 1")
+    planned_date: Mapped[Optional[date]] = mapped_column(Date)
+
+    workout_type: Mapped[str] = mapped_column(String(64), default="общая")
+    title: Mapped[str] = mapped_column(String(255), default="Тренировка")
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), default="запланировано")
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    plan: Mapped[Plan] = relationship(back_populates="workouts")
+    athlete: Mapped[Athlete] = relationship(back_populates="planned_workouts")
+    logs: Mapped[list["TrainingLog"]] = relationship(back_populates="plan_workout")
 
 
 # ── Session (результат тренировки) ───────────────────────────
@@ -237,6 +302,9 @@ class TrainingLog(Base):
     athlete_id: Mapped[int] = mapped_column(
         ForeignKey("athletes.id", ondelete="CASCADE"), index=True
     )
+    plan_workout_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("plan_workouts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     log_date: Mapped[date] = mapped_column(Date)
     day_name: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(32))   # выполнено / частично / пропущено
@@ -247,6 +315,28 @@ class TrainingLog(Base):
     external_id: Mapped[Optional[str]] = mapped_column(String(64))  # id активности в Strava
 
     athlete: Mapped[Athlete] = relationship(back_populates="logs")
+    plan_workout: Mapped[Optional[PlanWorkout]] = relationship(back_populates="logs")
+
+
+# ── CoachJoinRequest ─────────────────────────────────────────
+class CoachJoinRequest(Base):
+    """Заявка спортсмена на прикрепление к тренеру."""
+    __tablename__ = "coach_join_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    coach_id: Mapped[int] = mapped_column(
+        ForeignKey("coaches.id", ondelete="CASCADE"), index=True
+    )
+    athlete_id: Mapped[int] = mapped_column(
+        ForeignKey("athletes.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    message: Mapped[str] = mapped_column(Text, default="")
+    requested_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+    coach: Mapped[Coach] = relationship(back_populates="join_requests")
+    athlete: Mapped[Athlete] = relationship(back_populates="coach_requests")
 
 
 # ── Poll / PollAnswer (опросники) ────────────────────────────

@@ -2,138 +2,97 @@
 
 ## За что отвечает файл
 
-Позволяет спортсмену **вручную** записать тренировку. 4-шаговый диалог:
-1. Название тренировки (текст)
-2. Статус выполнения (inline-кнопки: выполнено/частично/пропущено)
-3. RPE — воспринимаемое усилие (шкала 1-10)
-4. Заметка (текст или `/skip`)
+Позволяет спортсмену записать факт выполнения тренировки из сгенерированного плана. Теперь журнал не спрашивает произвольное название первым шагом: спортсмен выбирает конкретную строку `PlanWorkout`, а запись `TrainingLog` получает `plan_workout_id`.
 
-Также умеет показывать журнал за последние 7 дней при команде `/log` без аргументов.
+Диалог:
+1. `/log` или кнопка «📓 Журнал» — показать последние записи и список доступных тренировок из плана
+2. Спортсмен выбирает тренировку
+3. Выбирает статус: выполнено / частично / пропущено
+4. Оценивает RPE 1-10
+5. Добавляет заметку или пишет `/skip`
 
-## Код с объяснениями
+## Ключевой поток
 
 ### Вход в журнал
 
 ```python
 @router.message(Command("log"))
 @router.message(F.text == "📓 Журнал")
-async def cmd_log(message: Message, state: FSMContext, user: User | None) -> None:
-    if not user or user.role != Role.ATHLETE:
-        await message.answer("Только для спортсменов.")
-        return
-
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) == 1 and parts[0].lower() != "📓 журнал":
-        async with get_session() as s:
-            athlete = await get_athlete_by_user_id(s, user.id)
-            logs = await list_training_logs(s, athlete.id, days=7) if athlete else []
-        if logs:
-            lines = ["<b>Журнал за неделю:</b>"]
-            for log in logs:
-                lines.append(f"• {log.log_date} — {log.day_name}: {log.status} (RPE {log.rpe})")
-            await message.answer("\n".join(lines))
+async def cmd_log(message, state, user):
+    logs = await list_training_logs(s, athlete.id, days=7)
+    workouts = await list_available_plan_workouts(s, athlete.id, limit=10)
 ```
-`parts = message.text.split(maxsplit=1)` — разделяем по первому пробелу:
-- `/log` → `["/ log"]` — len=1, показываем историю
-- `/log силовая` → `["/log", "силовая"]` — len=2, можно было бы использовать аргумент (но логика идёт дальше — всегда спрашиваем название)
+
+Если есть записи за неделю, бот сначала показывает краткую историю. Затем достаёт из БД доступные плановые тренировки: обычно это строки `plan_workouts` со статусом `запланировано` или `частично`.
 
 ```python
-    await message.answer(
-        "Как называлась тренировка? (или /cancel чтобы отменить)",
-        reply_markup=ReplyKeyboardRemove(),
+InlineKeyboardButton(
+    text=f"{date_part} · {w.workout_type} · {w.title[:28]}",
+    callback_data=f"log_workout:{w.id}",
+)
+```
+
+Каждая кнопка содержит id плановой тренировки. Это связывает будущую запись журнала с конкретным днём и конкретной тренировкой из плана.
+
+### Выбор тренировки
+
+```python
+@router.callback_query(TrainingLogFlow.waiting_workout, F.data.startswith("log_workout:"))
+async def log_workout_chosen(cb, state, user):
+    workout = await get_plan_workout(s, athlete.id, workout_id)
+    await state.update_data(
+        plan_workout_id=workout.id,
+        day_name=workout.title,
+        planned_date=...
     )
-    await state.set_state(TrainingLogFlow.waiting_name)
-```
-В любом случае начинаем диалог добавления записи.
-
----
-
-### Отмена
-
-```python
-@router.message(Command("cancel"), TrainingLogFlow.waiting_name)
-@router.message(Command("cancel"), TrainingLogFlow.waiting_status)
-@router.message(Command("cancel"), TrainingLogFlow.waiting_rpe)
-@router.message(Command("cancel"), TrainingLogFlow.waiting_notes)
-async def cancel_log(message: Message, state: FSMContext) -> None:
-    await state.clear()
-    await message.answer("Отменено.", reply_markup=athlete_main_kb())
-```
-Один обработчик `/cancel` зарегистрирован для **всех 4 состояний** через множественную декорацию. Если пользователь в любом шаге пишет `/cancel` — сбрасываем и выходим.
-
----
-
-### Шаги диалога
-
-#### Название
-
-```python
-@router.message(TrainingLogFlow.waiting_name)
-async def log_name(message: Message, state: FSMContext) -> None:
-    name = (message.text or "").strip()
-    if not name:
-        await message.answer("Нужно название (например: «Силовая — верх»).")
-        return
-    await state.update_data(day_name=name)
-    await message.answer("Как выполнена?", reply_markup=training_status_kb())
-    await state.set_state(TrainingLogFlow.waiting_status)
 ```
 
-#### Статус (callback)
+`get_plan_workout()` проверяет не только id тренировки, но и `athlete_id`, поэтому спортсмен не может выбрать чужую тренировку. В FSM сохраняются `plan_workout_id` и название тренировки.
+
+### Статус, RPE и заметка
 
 ```python
 @router.callback_query(TrainingLogFlow.waiting_status, F.data.startswith("log_status:"))
-async def log_status(cb: CallbackQuery, state: FSMContext) -> None:
-    status = cb.data.split(":", 1)[1]    # "log_status:выполнено" → "выполнено"
+async def log_status(cb, state):
     await state.update_data(status=status)
-    await cb.message.edit_text(f"Статус: <b>{status}</b>")
-    await cb.message.answer("Оцени RPE (1–10):", reply_markup=scale_kb("rpe"))
-    await state.set_state(TrainingLogFlow.waiting_rpe)
-    await cb.answer()
+    await cb.message.answer("Оцени RPE — воспринимаемое усилие (1–10):", reply_markup=scale_kb("rpe"))
 ```
 
-#### RPE (callback)
+Статус фиксирует факт выполнения плана: `выполнено`, `частично` или `пропущено`.
 
 ```python
 @router.callback_query(TrainingLogFlow.waiting_rpe, F.data.startswith("rpe:"))
-async def log_rpe(cb: CallbackQuery, state: FSMContext) -> None:
-    rpe = int(cb.data.split(":")[1])
+async def log_rpe(cb, state):
     await state.update_data(rpe=rpe)
-    await cb.message.edit_text(f"RPE: <b>{rpe}/10</b>")
-    await cb.message.answer("Короткая заметка? /skip чтобы пропустить.")
-    await state.set_state(TrainingLogFlow.waiting_notes)
-    await cb.answer()
 ```
 
-#### Заметка + сохранение в БД
+RPE потом используется в метриках нагрузки и графиках дашборда.
+
+### Сохранение
 
 ```python
-@router.message(TrainingLogFlow.waiting_notes)
-async def log_notes(message: Message, state: FSMContext, user: User) -> None:
-    notes = "" if (message.text or "").strip() in ("/skip", "-") else (message.text or "").strip()
-    data = await state.get_data()
-    await state.clear()
-
-    async with get_session() as s:
-        athlete = await get_athlete_by_user_id(s, user.id)
-        await add_training_log(
-            s, athlete.id,
-            log_date=date.today(),
-            day_name=data["day_name"],
-            status=data["status"],
-            rpe=int(data["rpe"]),
-            notes=notes,
-            source="manual",    # источник: ручной ввод (не Strava)
-        )
-    await message.answer("✅ Запись в журнал добавлена.", reply_markup=athlete_main_kb())
+await add_training_log(
+    s,
+    athlete.id,
+    log_date=date.today(),
+    day_name=data["day_name"],
+    status=data["status"],
+    rpe=int(data["rpe"]),
+    notes=notes,
+    source="manual",
+    plan_workout_id=int(data["plan_workout_id"]),
+)
 ```
-- `date.today()` — текущая дата (не datetime, только дата)
-- `source="manual"` — отличаем ручные записи от импортированных из Strava
+
+`add_training_log()` создаёт строку `training_logs` и, если передан `plan_workout_id`, обновляет статус связанной строки `plan_workouts`. Так в базе видно и план, и факт.
+
+## Что важно сказать на защите
+
+- Журнал теперь привязан к плану, а не к произвольному тексту спортсмена.
+- Одна запись журнала соответствует одной запланированной тренировке.
+- `plan_workout_id` делает возможным сравнение «план / факт».
+- Strava использует тот же механизм: активность тоже может получить `plan_workout_id`.
 
 ## Что такое RPE
 
-**RPE (Rate of Perceived Exertion)** — шкала воспринимаемого усилия 1-10. Субъективная оценка насколько тяжёлой была тренировка. Используется в формуле ACWR (тренировочная нагрузка).
-- 1-3 — очень легко
-- 4-6 — умеренно
-- 7-8 — тяжело
-- 9-10 — максимальное усилие
+**RPE (Rate of Perceived Exertion)** — субъективная шкала усилия 1-10. Она показывает, насколько тяжёлой была тренировка, и используется при расчёте тренировочной нагрузки.

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -84,4 +85,82 @@ async def init_db() -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await _run_sqlite_dev_migrations(conn)
     logger.info("DB schema ensured (Base.metadata.create_all)")
+
+
+async def _run_sqlite_dev_migrations(conn) -> None:
+    """
+    Мини-миграции для учебного SQLite-режима.
+    create_all создаёт новые таблицы, но не добавляет новые колонки
+    в уже существующие таблицы, поэтому dev-БД нужно аккуратно дополнять.
+    """
+    if not config.effective_database_url.startswith("sqlite"):
+        return
+
+    if await _has_table(conn, "coach_configs"):
+        columns = await _columns(conn, "coach_configs")
+        if "coach_key" not in columns:
+            await conn.exec_driver_sql("ALTER TABLE coach_configs ADD COLUMN coach_key VARCHAR(64)")
+            logger.info("SQLite migration: added coach_configs.coach_key")
+        await _backfill_coach_keys(conn)
+        await conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_coach_configs_coach_key "
+            "ON coach_configs (coach_key)"
+        )
+
+    if await _has_table(conn, "training_logs"):
+        columns = await _columns(conn, "training_logs")
+        if "plan_workout_id" not in columns:
+            await conn.exec_driver_sql("ALTER TABLE training_logs ADD COLUMN plan_workout_id INTEGER")
+            await conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_training_logs_plan_workout_id "
+                "ON training_logs (plan_workout_id)"
+            )
+            logger.info("SQLite migration: added training_logs.plan_workout_id")
+
+
+async def _has_table(conn, table_name: str) -> bool:
+    result = await conn.exec_driver_sql(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    )
+    return result.first() is not None
+
+
+async def _columns(conn, table_name: str) -> set[str]:
+    result = await conn.exec_driver_sql(f"PRAGMA table_info({table_name})")
+    return {row[1] for row in result.fetchall()}
+
+
+def _normalize_coach_key(value: str) -> str:
+    key = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ]+", "-", value.strip().lower()).strip("-")
+    return key[:48] or "coach"
+
+
+async def _backfill_coach_keys(conn) -> None:
+    rows = (
+        await conn.exec_driver_sql(
+            "SELECT id, coach_id, brand_name, coach_key FROM coach_configs ORDER BY id"
+        )
+    ).mappings().all()
+    used = {
+        str(row["coach_key"]).lower()
+        for row in rows
+        if row["coach_key"] is not None and str(row["coach_key"]).strip()
+    }
+    for row in rows:
+        current = row["coach_key"]
+        if current is not None and str(current).strip():
+            continue
+        base = _normalize_coach_key(str(row["brand_name"] or f"coach-{row['coach_id']}"))
+        candidate = base
+        suffix = 2
+        while candidate.lower() in used:
+            candidate = f"{base[:42]}-{suffix}"
+            suffix += 1
+        used.add(candidate.lower())
+        await conn.exec_driver_sql(
+            "UPDATE coach_configs SET coach_key=? WHERE id=?",
+            (candidate, row["id"]),
+        )

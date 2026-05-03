@@ -8,6 +8,7 @@
 3. Обновление просроченных токенов (refresh)
 4. Получение активностей из Strava API
 5. Сохранение активностей как `TrainingLog` в нашу БД
+6. Дедупликация по `external_id` и привязка активности к ближайшей `PlanWorkout`
 
 ## Код с объяснениями
 
@@ -141,6 +142,8 @@ async def sync_to_training_logs(telegram_id: int) -> int:
     async with get_session() as s:
         for act in activities:
             ext_id = str(act.get("id"))
+            if await training_log_exists(s, athlete.id, "strava", ext_id):
+                continue
             date_str = act.get("start_date_local", "")[:10]
             try:
                 log_date = datetime.fromisoformat(date_str).date()
@@ -148,15 +151,17 @@ async def sync_to_training_logs(telegram_id: int) -> int:
                 log_date = datetime.now(timezone.utc).date()
             
             name = act.get("name") or act.get("type") or "Активность"
+            workout = await find_nearest_plan_workout(s, athlete.id, log_date)
             await add_training_log(
                 s, athlete.id,
                 log_date=log_date,
-                day_name=str(name)[:250],
+                day_name=(workout.title if workout else str(name))[:250],
                 status="выполнено",
                 rpe=int(act.get("perceived_exertion") or 5),
                 notes=f"Strava · {act.get('type', '')} · {round((act.get('distance') or 0) / 1000, 1)} км",
                 source="strava",
                 external_id=ext_id,
+                plan_workout_id=workout.id if workout else None,
             )
             added += 1
     return added
@@ -164,7 +169,10 @@ async def sync_to_training_logs(telegram_id: int) -> int:
 - `start_date_local` из Strava — дата и время в формате ISO: `"2024-01-15T10:30:00Z"`. `[:10]` берёт только дату `"2024-01-15"`.
 - `act.get("distance") / 1000` — Strava возвращает дистанцию в метрах, конвертируем в км.
 - `act.get("perceived_exertion") or 5` — если нет RPE (не указал в Strava) → ставим 5 по умолчанию.
+- `training_log_exists()` защищает от дублей при повторной синхронизации.
+- `find_nearest_plan_workout()` ищет тренировку из плана рядом с датой активности.
 - `source="strava"` — маркер источника, чтобы не путать с ручными записями.
+- `plan_workout_id` связывает Strava-активность с планом, если подходящая тренировка найдена.
 
 ## Схема OAuth2-флоу
 

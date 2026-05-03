@@ -3,12 +3,13 @@
 ## За что отвечает файл
 
 Все возможности тренера через бот:
-- `/settings` — настройки бота (бренд, программа, цена, время опроса)
+- `/settings` — настройки бота (бренд, `coach_key`, методика, цена, время опроса)
+- `/requests` — входящие заявки спортсменов
 - `/athletes` — список спортсменов
 - `/stats` — статистика
 - `/payments` — история оплат
 - `/broadcast` — рассылка всем спортсменам
-- `/base` — быстрая установка базовой программы
+- `/method` или `/base` — загрузка методики тренера текстом или `.md/.txt`
 - `/setprice` — установить цену подписки
 - `/dashboard` — ссылка на веб-дашборд
 
@@ -31,7 +32,7 @@ SETTING_LABELS = {
     "brand_name": "название бота",
     "logo_url": "URL логотипа",
     "welcome_message": "приветственное сообщение",
-    "base_program": "базовая программа",
+    "base_program": "методика тренера",
     "subscription_price": "цена подписки (в копейках, напр. 99900 = 999₽)",
     "daily_poll_time": "время ежедневного опроса (HH:MM)",
 }
@@ -53,12 +54,35 @@ async def cmd_settings(message: Message, user: User | None) -> None:
     text = (
         "<b>Текущие настройки:</b>\n"
         f"🏷 Название: {cfg.brand_name}\n"
+        f"🆔 ID тренера: <code>{cfg.coach_key}</code>\n"
         f"💰 Цена: {money(cfg.subscription_price, config.PAYMENTS_CURRENCY)}\n"
         ...
     )
     await message.answer(text, reply_markup=coach_settings_kb())
 ```
 Показывает текущие значения и кнопки для изменения каждого поля.
+
+`coach_key` — уникальный ID тренера. Спортсмен вводит его в сценарии выбора тренера, после чего создаётся заявка.
+
+---
+
+### Заявки спортсменов
+
+```python
+@router.message(Command("requests"))
+@router.message(F.text == "📥 Заявки")
+async def cmd_join_requests(message, user):
+    rows = await list_pending_coach_requests(s, user.coach.id)
+```
+
+Тренер видит входящие заявки. Для каждой заявки бот показывает имя, спорт, уровень и цель спортсмена.
+
+```python
+InlineKeyboardButton(text="✅ Принять", callback_data=f"coach_req:accept:{req.id}")
+InlineKeyboardButton(text="❌ Отклонить", callback_data=f"coach_req:reject:{req.id}")
+```
+
+При принятии вызывается `resolve_coach_join_request(..., accepted=True, coach_id=user.coach.id)`. Проверка `coach_id` нужна, чтобы тренер не мог обработать чужую заявку. После принятия спортсмену отправляется welcome-message из настроек тренера.
 
 ---
 
@@ -140,7 +164,28 @@ async def cmd_broadcast(message: Message, user: User | None, bot: Bot) -> None:
     
     await message.answer(f"Рассылка: отправлено {sent}, ошибок {failed}.")
 ```
-Отправляем сообщение каждому спортсмену. Ошибки (пользователь заблокировал бота) не останавливают рассылку — просто считаем.
+Если текст указан сразу после команды, отправляем его. Если тренер нажал кнопку «📣 Рассылка» без текста, бот попросит отправить сообщение следующим шагом. Ошибки (пользователь заблокировал бота) не останавливают рассылку — просто считаем.
+
+---
+
+### Методика тренера
+
+```python
+@router.message(Command("base"))
+@router.message(Command("method"))
+@router.message(F.text == "📝 Методика")
+async def cmd_base(message, state, user):
+    await state.update_data(field="base_program")
+```
+
+Методика хранится в `CoachConfig.base_program`. Тренер может отправить её обычным текстом или файлом `.md/.txt`.
+
+```python
+@router.message(CoachSettings.waiting_value, F.document)
+async def save_setting_from_document(message, state, user, bot):
+```
+
+Файл проверяется по расширению, размеру и UTF-8 кодировке. После сохранения агент получает методику как часть system-prompt и придерживается её при генерации планов.
 
 ---
 

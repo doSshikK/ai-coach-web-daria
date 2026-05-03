@@ -20,7 +20,6 @@ from app.config import config
 from app.db import get_session
 from app.db.models import Role
 from app.db.repo import (
-    attach_athlete_to_default_coach,
     get_or_create_user,
     get_user_with_profile,
     set_role,
@@ -59,11 +58,6 @@ class UserContextMiddleware(BaseMiddleware):
             ):
                 logger.info(f"Auto-assigning COACH role to admin {tg_user.id}")
                 await set_role(s, user, Role.COACH)
-                user = await get_user_with_profile(s, tg_user.id)
-
-            # Если спортсмен без тренера — привязываем к дефолтному
-            if user is not None and user.role == Role.ATHLETE and user.athlete and user.athlete.coach_id is None:
-                await attach_athlete_to_default_coach(s, user.athlete)
                 user = await get_user_with_profile(s, tg_user.id)
 
             data["user"] = user

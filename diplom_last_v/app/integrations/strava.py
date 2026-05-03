@@ -23,8 +23,10 @@ from app.config import config
 from app.db import get_session
 from app.db.repo import (
     add_training_log,
+    find_nearest_plan_workout,
     get_athlete_by_telegram_id,
     get_strava_token,
+    training_log_exists,
     upsert_strava_token,
 )
 
@@ -137,26 +139,32 @@ async def sync_to_training_logs(telegram_id: int) -> int:
     activities = await fetch_activities(athlete.user.id, per_page=10)
     added = 0
     async with get_session() as s:
-        # чтобы не дублировать — можно было бы сверять external_id,
-        # но для учебного проекта — пишем всё, что пришло.
         for act in activities:
             ext_id = str(act.get("id"))
+            if await training_log_exists(s, athlete.id, "strava", ext_id):
+                continue
             date_str = act.get("start_date_local", "")[:10]
             try:
                 log_date = datetime.fromisoformat(date_str).date()
             except Exception:
                 log_date = datetime.now(timezone.utc).date()
             name = act.get("name") or act.get("type") or "Активность"
+            workout = await find_nearest_plan_workout(s, athlete.id, log_date)
+            distance_km = round((act.get("distance") or 0) / 1000, 1)
+            notes = f"Strava · {act.get('type', '')} · {distance_km} км"
+            if workout:
+                notes += f" · привязано к плану: {workout.title}"
             await add_training_log(
                 s,
                 athlete.id,
                 log_date=log_date,
-                day_name=str(name)[:250],
+                day_name=(workout.title if workout else str(name))[:250],
                 status="выполнено",
                 rpe=int(act.get("perceived_exertion") or 5),
-                notes=f"Strava · {act.get('type', '')} · {round((act.get('distance') or 0) / 1000, 1)} км",
+                notes=notes,
                 source="strava",
                 external_id=ext_id,
+                plan_workout_id=workout.id if workout else None,
             )
             added += 1
     logger.info(f"Strava sync: {added} activities for tg={telegram_id}")

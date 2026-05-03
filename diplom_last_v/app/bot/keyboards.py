@@ -33,7 +33,8 @@ def athlete_main_kb() -> ReplyKeyboardMarkup:
     rows = [
         [KeyboardButton(text="📋 План"), KeyboardButton(text="📓 Журнал")],
         [KeyboardButton(text="💪 Самочувствие"), KeyboardButton(text="🍎 Питание")],
-        [KeyboardButton(text="🔗 Strava"), KeyboardButton(text="💳 Подписка")],
+        [KeyboardButton(text="👨‍🏫 Тренер"), KeyboardButton(text="🔗 Strava")],
+        [KeyboardButton(text="💳 Подписка")],
     ]
     # Кнопка-запуск мини-приложения (дашборд в TG)
     if config.WEBAPP_PUBLIC_URL.startswith("https"):
@@ -50,8 +51,9 @@ def athlete_main_kb() -> ReplyKeyboardMarkup:
 def coach_main_kb() -> ReplyKeyboardMarkup:
     rows = [
         [KeyboardButton(text="👥 Спортсмены"), KeyboardButton(text="⚙️ Настройки бота")],
-        [KeyboardButton(text="📊 Статистика"), KeyboardButton(text="💰 Оплаты")],
-        [KeyboardButton(text="📝 Базовая программа"), KeyboardButton(text="📣 Рассылка")],
+        [KeyboardButton(text="📥 Заявки"), KeyboardButton(text="📊 Статистика")],
+        [KeyboardButton(text="💰 Оплаты")],
+        [KeyboardButton(text="📝 Методика"), KeyboardButton(text="📣 Рассылка")],
     ]
     if config.WEBAPP_PUBLIC_URL.startswith("https"):
         rows.append([
@@ -70,7 +72,7 @@ def coach_settings_kb() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="🏷 Название", callback_data="set:brand_name")],
             [InlineKeyboardButton(text="🖼 Логотип", callback_data="set:logo_url")],
             [InlineKeyboardButton(text="👋 Приветствие", callback_data="set:welcome_message")],
-            [InlineKeyboardButton(text="📝 Базовая программа", callback_data="set:base_program")],
+            [InlineKeyboardButton(text="📝 Методика тренера", callback_data="set:base_program")],
             [InlineKeyboardButton(text="💰 Цена подписки", callback_data="set:subscription_price")],
             [InlineKeyboardButton(text="⏰ Время опроса", callback_data="set:daily_poll_time")],
             [InlineKeyboardButton(text="🔔 Вкл/выкл опросы", callback_data="set:polls_toggle")],

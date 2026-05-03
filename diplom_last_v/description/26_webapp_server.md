@@ -99,12 +99,16 @@ async def coach_data(tid: int) -> JSONResponse:
 
 ```python
 @app.get("/coach/athlete/{athlete_id}", response_class=JSONResponse)
-async def athlete_detail(athlete_id: int) -> JSONResponse:
+async def athlete_detail(athlete_id: int, tid: int) -> JSONResponse:
     async with get_session() as s:
-        q = select(Athlete).where(Athlete.id == athlete_id).options(selectinload(Athlete.user))
-        athlete = (await s.execute(q)).scalar_one_or_none()
+        q_coach = select(Coach).join(User, User.id == Coach.user_id).where(User.telegram_id == tid)
+        coach = (await s.execute(q_coach)).scalar_one_or_none()
+        if coach is None:
+            raise HTTPException(status_code=404, detail="Coach not found")
+
+        athlete = await get_athlete_for_coach(s, coach.id, athlete_id)
         if athlete is None:
-            raise HTTPException(status_code=404, detail="Athlete not found")
+            raise HTTPException(status_code=404, detail="Athlete not found for this coach")
         
         plans = await list_plans(s, athlete.id)
         logs = await list_training_logs(s, athlete.id, days=60)
@@ -117,7 +121,11 @@ async def athlete_detail(athlete_id: int) -> JSONResponse:
         "sessions": [{"at": sr.created_at.isoformat(), "fatigue": sr.fatigue, "sleep": sr.sleep_quality} for sr in sessions],
     })
 ```
-`{athlete_id}` в пути — FastAPI автоматически извлекает как параметр функции. `.isoformat()` — преобразует дату/datetime в строку `"2024-01-15"` для JSON.
+`{athlete_id}` в пути — FastAPI автоматически извлекает как параметр функции. `tid` приходит из Telegram WebApp или query-параметра. Endpoint сначала находит тренера по `tid`, затем через `get_athlete_for_coach()` проверяет, что спортсмен действительно закреплён за этим тренером.
+
+Это учебная MVP-защита: она закрывает случай «тренер подставил id чужого спортсмена». Для продакшна нужно дополнительно валидировать `Telegram.WebApp.initData` по HMAC-подписи.
+
+`.isoformat()` — преобразует дату/datetime в строку `"2024-01-15"` для JSON.
 
 ---
 

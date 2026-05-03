@@ -26,10 +26,15 @@ class DailyPoll(StatesGroup):
 
 class TrainingLogFlow(StatesGroup):
     """Добавление записи в журнал тренировок."""
-    waiting_name = State()
+    waiting_workout = State()
     waiting_status = State()
     waiting_rpe = State()
     waiting_notes = State()
+
+
+class CoachJoinFlow(StatesGroup):
+    """Запрос спортсмена на прикрепление к тренеру."""
+    waiting_coach_key = State()
 
 
 class PlanQuestionnaire(StatesGroup):
@@ -49,3 +54,8 @@ class CoachSettings(StatesGroup):
     """Тренер меняет настройку через чат."""
     # В data передаём, какое именно поле редактируется: field_name.
     waiting_value = State()
+
+
+class BroadcastFlow(StatesGroup):
+    """Тренер вводит текст рассылки отдельным сообщением."""
+    waiting_text = State()

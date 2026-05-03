@@ -261,11 +261,18 @@ class CoachConfig(Base):
 ---
 
 ```python
+    coach_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+```
+Уникальный публичный ID тренера. Спортсмен вводит его в сценарии выбора тренера, а бот создаёт заявку `CoachJoinRequest`.
+
+---
+
+```python
     base_program: Mapped[str] = mapped_column(
-        Text, default="Базовая программа: 3 тренировки в неделю..."
+        Text, default="Методика тренера: 3 тренировки в неделю..."
     )
 ```
-`Text` (не `String`) — неограниченная длина. Базовая программа может быть длинным текстом.
+`Text` (не `String`) — неограниченная длина. Методика тренера может быть длинным текстом или содержимым `.md/.txt` файла.
 
 ---
 
@@ -338,9 +345,12 @@ class Athlete(Base):
 
 ```python
 class TrainingLog(Base):
+    plan_workout_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("plan_workouts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     log_date: Mapped[date] = mapped_column(Date)
 ```
-`Date` (без времени) — нам важна только дата тренировки, не точное время.
+`plan_workout_id` связывает запись журнала с конкретной тренировкой из плана. `Date` (без времени) — нам важна только дата тренировки, не точное время.
 
 ---
 
@@ -363,6 +373,30 @@ RPE 0-10. `default=0` — при создании без RPE (напр. из Str
     external_id: Mapped[Optional[str]] = mapped_column(String(64))
 ```
 `source` — откуда запись: `"manual"` или `"strava"`. `external_id` — ID активности в Strava API.
+
+---
+
+```python
+class PlanWorkout(Base):
+    __tablename__ = "plan_workouts"
+```
+`PlanWorkout` — отдельная запланированная тренировка внутри полного плана. В ней есть неделя, день, дата, тип тренировки (`силовая`, `техника`, `выносливость` и т.д.), название, содержание и статус. Это нужно, чтобы на каждую тренировку в БД падала отдельная строка.
+
+---
+
+```python
+class NutritionPlan(Base):
+    __tablename__ = "nutrition_plans"
+```
+`NutritionPlan` хранит сгенерированные рекомендации по питанию. Тренер может увидеть их в карточке спортсмена вместе с планами и журналом.
+
+---
+
+```python
+class CoachJoinRequest(Base):
+    __tablename__ = "coach_join_requests"
+```
+Заявка спортсмена к тренеру. Статусы: `pending`, `accepted`, `rejected`, `cancelled`. При принятии заявки спортсмен прикрепляется к тренеру через `athlete.coach_id`.
 
 ---
 

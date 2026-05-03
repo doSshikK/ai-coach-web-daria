@@ -14,26 +14,26 @@
 | `05_states.md` | `app/bot/states.py` — FSM состояния диалогов |
 | `06_middlewares.md` | `app/bot/middlewares.py` — пользователь из БД |
 | `07_keyboards.md` | `app/bot/keyboards.py` — кнопки бота |
-| `08_utils.md` | `app/bot/utils.py` — chunk_text, money |
+| `08_utils.md` | `app/bot/utils.py` — chunk_text, Telegram-форматирование, разбор PlanWorkout |
 | `09_handlers_common.md` | `/start`, `/help`, `/profile` |
-| `10_handlers_athlete.md` | Онбординг и меню спортсмена |
-| `11_handlers_coach.md` | Команды тренера |
+| `10_handlers_athlete.md` | Онбординг, выбор тренера, план и питание спортсмена |
+| `11_handlers_coach.md` | Команды тренера, методика и заявки |
 | `12_handlers_poll.md` | Ежедневный опрос самочувствия |
-| `13_handlers_training_log.md` | Журнал тренировок |
+| `13_handlers_training_log.md` | Журнал тренировок с привязкой к PlanWorkout |
 | `14_handlers_payments.md` | Telegram Payments |
-| `15_handlers_strava.md` | Подключение Strava в боте |
+| `15_handlers_strava.md` | Подключение Strava и импорт активностей в журнал |
 | `16_handlers_agent_chat.md` | Свободный диалог с ИИ |
 | `17_core_agent.md` | LLM-агент, ReAct, 5 инструментов |
 | `18_core_metrics.md` | Wellness, ACWR, монотонность |
 | `19_core_prompts.md` | Промпт-шаблоны для LLM |
 | `20_db_database.md` | Подключение к БД, сессии |
-| `21_db_models.md` | ORM-модели (таблицы) |
-| `22_db_repo.md` | CRUD-репозитории |
-| `23_integrations_strava.md` | OAuth2 + синхронизация |
+| `21_db_models.md` | ORM-модели: заявки, PlanWorkout, NutritionPlan, журнал |
+| `22_db_repo.md` | CRUD-репозитории и сценарии БД |
+| `23_integrations_strava.md` | OAuth2 + синхронизация с привязкой к плану |
 | `24_integrations_payments.md` | Отправка инвойса |
 | `25_scheduler_jobs.md` | Задачи по расписанию |
-| `26_webapp_server.md` | FastAPI дашборд |
-| `27_tests.md` | Автотесты метрик |
+| `26_webapp_server.md` | FastAPI дашборд и проверка доступа тренера |
+| `27_tests.md` | Автотесты метрик, утилит и лёгкие интеграционные сценарии |
 
 ## Частые вопросы на защите
 

@@ -14,7 +14,7 @@ from collections import deque
 from aiogram import Router
 from aiogram.types import Message
 
-from app.bot.utils import chunk_text
+from app.bot.utils import chunk_text, format_for_telegram
 from app.config import config
 from app.core.agent import run_agent
 from app.db import get_session
@@ -45,6 +45,9 @@ async def on_free_text(message: Message, user: User | None) -> None:
         await message.answer(
             "Сначала заполни анкету (/start) — и задавай вопросы."
         )
+        return
+    if not user.athlete.coach_id:
+        await message.answer("Сначала выбери тренера через кнопку «👨‍🏫 Тренер» или /coach.")
         return
 
     athlete = user.athlete
@@ -83,5 +86,5 @@ async def on_free_text(message: Message, user: User | None) -> None:
     except Exception:  # noqa: BLE001
         pass
 
-    for part in chunk_text(response):
+    for part in chunk_text(format_for_telegram(response)):
         await message.answer(part)

@@ -24,9 +24,10 @@ from sqlalchemy.orm import selectinload
 
 from app.config import config
 from app.db import get_session
-from app.db.models import Athlete, Coach, User
+from app.db.models import Coach, User
 from app.db.repo import (
     coach_dashboard_stats,
+    get_athlete_for_coach,
     list_athletes,
     list_plans,
     list_session_records,
@@ -109,13 +110,27 @@ async def coach_data(tid: int) -> JSONResponse:
 
 
 @app.get("/coach/athlete/{athlete_id}", response_class=JSONResponse)
-async def athlete_detail(athlete_id: int) -> JSONResponse:
-    """Детали конкретного спортсмена: журнал + сессии + планы."""
+async def athlete_detail(athlete_id: int, tid: int) -> JSONResponse:
+    """
+    Детали конкретного спортсмена: журнал + сессии + планы.
+
+    MVP-защита WebApp: проверяем, что tid принадлежит тренеру,
+    которому закреплён спортсмен. Для продакшна дополнительно нужна
+    проверка Telegram.WebApp.initData HMAC-подписи.
+    """
     async with get_session() as s:
-        q = select(Athlete).where(Athlete.id == athlete_id).options(selectinload(Athlete.user))
-        athlete = (await s.execute(q)).scalar_one_or_none()
+        q_coach = (
+            select(Coach)
+            .join(User, User.id == Coach.user_id)
+            .where(User.telegram_id == tid)
+        )
+        coach = (await s.execute(q_coach)).scalar_one_or_none()
+        if coach is None:
+            raise HTTPException(status_code=404, detail="Coach not found for this telegram id")
+
+        athlete = await get_athlete_for_coach(s, coach.id, athlete_id)
         if athlete is None:
-            raise HTTPException(status_code=404, detail="Athlete not found")
+            raise HTTPException(status_code=404, detail="Athlete not found for this coach")
         plans = await list_plans(s, athlete.id)
         logs = await list_training_logs(s, athlete.id, days=60)
         sessions = await list_session_records(s, athlete.id, limit=30)
@@ -137,6 +152,7 @@ async def athlete_detail(athlete_id: int) -> JSONResponse:
                 {
                     "date": log.log_date.isoformat(),
                     "name": log.day_name,
+                    "planned_workout": log.plan_workout.title if log.plan_workout else None,
                     "status": log.status,
                     "rpe": log.rpe,
                     "source": log.source,

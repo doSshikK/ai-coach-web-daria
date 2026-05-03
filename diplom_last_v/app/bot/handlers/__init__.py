@@ -3,7 +3,7 @@
 # ============================================================
 from aiogram import Router
 
-from . import agent_chat, athlete, coach, common, payments, poll, strava, training_log
+from . import agent_chat, athlete, coach, coach_athletes, common, payments, poll, strava, training_log
 
 
 def setup_routers() -> Router:
@@ -12,6 +12,7 @@ def setup_routers() -> Router:
     # Порядок важен: сначала common (start/help), потом FSM-потоки.
     root.include_router(common.router)
     root.include_router(coach.router)
+    root.include_router(coach_athletes.router)
     root.include_router(athlete.router)
     root.include_router(poll.router)
     root.include_router(training_log.router)

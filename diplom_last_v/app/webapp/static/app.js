@@ -4,12 +4,13 @@
 // Получает:
 //   • Telegram.WebApp.initDataUnsafe.user.id — ID тренера в TG
 //   • /coach/data?tid=<id>                    — агрегаты
-//   • /coach/athlete/<id>                     — детали по клику
+//   • /coach/athlete/<id>?tid=<id>            — детали по клику
 // ============================================================
 
 (function () {
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tg) tg.expand();
+    let currentTid = null;
 
     // ── Получить telegram_id тренера ─────────────────────────
     function getTelegramId() {
@@ -58,7 +59,7 @@
     // ── Детали спортсмена ────────────────────────────────────
     async function loadAthleteDetails(id) {
         try {
-            const resp = await fetch(`/coach/athlete/${id}`);
+            const resp = await fetch(`/coach/athlete/${id}?tid=${encodeURIComponent(currentTid)}`);
             if (!resp.ok) throw new Error("HTTP " + resp.status);
             const data = await resp.json();
             showDetails(data);
@@ -123,8 +124,9 @@
                 "<h2>Нужен Telegram ID</h2><p>Откройте этот дашборд через кнопку в боте.</p>";
             return;
         }
+        currentTid = tid;
         try {
-            const resp = await fetch(`/coach/data?tid=${tid}`);
+            const resp = await fetch(`/coach/data?tid=${encodeURIComponent(tid)}`);
             if (!resp.ok) {
                 const t = await resp.text();
                 throw new Error(`HTTP ${resp.status}: ${t}`);

@@ -19,7 +19,6 @@ from app.config import config
 from app.db import get_session
 from app.db.models import Role, User
 from app.db.repo import (
-    attach_athlete_to_default_coach,
     get_coach_config,
     get_user_with_profile,
     set_role,
@@ -92,8 +91,6 @@ async def on_role_athlete(cb: CallbackQuery, user: User, state: FSMContext) -> N
             await cb.answer("Ошибка")
             return
         await set_role(s, fresh, Role.ATHLETE)
-        if fresh.athlete:
-            await attach_athlete_to_default_coach(s, fresh.athlete)
 
     await cb.message.answer(
         "Отлично! Давай соберу твою анкету спортсмена.\n\n"
@@ -107,17 +104,29 @@ async def on_role_athlete(cb: CallbackQuery, user: User, state: FSMContext) -> N
 @router.message(Command("help"))
 async def cmd_help(message: Message, user: User | None) -> None:
     common_cmds = (
-        "/start — перезапустить бота\n"
-        "/help — эта справка\n"
-        "/profile — твой профиль\n"
+        "<b>Общие команды</b>\n"
+        "/start — перезапустить бота или выбрать роль заново\n"
+        "/help — показать эту справку\n"
+        "/profile — посмотреть текущий профиль\n"
     )
     if user and user.role == Role.COACH:
         extra = (
-            "\n<b>Команды тренера:</b>\n"
-            "/settings — настройки бота (бренд, программа, цена)\n"
-            "/athletes — список спортсменов\n"
+            "\n<b>Кнопки тренера</b>\n"
+            "👥 Спортсмены — выбрать спортсмена и посмотреть профиль, планы, питание, журнал и самочувствие.\n"
+            "📥 Заявки — принять или отклонить запросы спортсменов.\n"
+            "⚙️ Настройки бота — бренд, приветствие, методика, цена и опросы.\n"
+            "📊 Статистика — количество спортсменов, активных подписок и оборот.\n"
+            "💰 Оплаты — последние платежи через Telegram Payments.\n"
+            "📝 Методика — методика тренера: можно отправить текст или .md/.txt файл.\n"
+            "📣 Рассылка — ввести свой текст и отправить всем спортсменам тренера.\n"
+            "\n<b>Команды тренера</b>\n"
+            "/settings — открыть настройки бота\n"
+            "/requests — заявки спортсменов на прикрепление\n"
+            "/base или /method — загрузить методику тренера\n"
+            "/athletes — интерактивный список спортсменов\n"
             "/stats — агрегаты для дашборда\n"
-            "/broadcast <текст> — рассылка всем спортсменам\n"
+            "/payments — история оплат\n"
+            "/broadcast <текст> — рассылка своего сообщения всем спортсменам\n"
             "/setprice <копейки> — установить цену подписки\n"
             "/dashboard — ссылка на веб-дашборд\n"
         )
@@ -125,7 +134,17 @@ async def cmd_help(message: Message, user: User | None) -> None:
         return
     if user and user.role == Role.ATHLETE:
         extra = (
-            "\n<b>Команды спортсмена:</b>\n"
+            "\n<b>Кнопки спортсмена</b>\n"
+            "📋 План — сгенерировать тренировочный план на 1–4 недели.\n"
+            "📓 Журнал — выбрать тренировку из плана и записать факт выполнения/RPE.\n"
+            "💪 Самочувствие — быстрый опрос усталости, сна и боли.\n"
+            "🍎 Питание — персональные рекомендации по КБЖУ и меню.\n"
+            "👨‍🏫 Тренер — отправить заявку тренеру по его ID.\n"
+            "🔗 Strava — подключить Strava и подтягивать активности.\n"
+            "💳 Подписка — оплатить доступ к тренерскому сопровождению.\n"
+            "📊 Дашборд — открыть мини-приложение, если оно включено тренером.\n"
+            "\n<b>Команды спортсмена</b>\n"
+            "/coach — выбрать тренера по ID\n"
             "/plan [недель] — сформировать план\n"
             "/log — записать тренировку\n"
             "/checkin — опрос самочувствия\n"
@@ -161,6 +180,7 @@ async def cmd_profile(message: Message, user: User | None) -> None:
             f"Уровень: {a.level or '—'}",
             f"Цель: {a.goal or '—'}",
             f"Тренировок/нед.: {a.sessions_per_week or '—'}",
+            f"Тренер: {a.coach.config.brand_name if a.coach and a.coach.config else 'не выбран'}",
             f"Подписка: {'активна' if a.subscription_active else 'нет'}",
         ]
     await message.answer("\n".join(l for l in lines if l))

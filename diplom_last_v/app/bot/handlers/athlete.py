@@ -8,27 +8,33 @@
 
 from __future__ import annotations
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
-    BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
-    ReplyKeyboardRemove,
 )
 
 from app.bot.keyboards import athlete_main_kb
-from app.bot.pdf_utils import generate_pdf
-from app.bot.states import AthleteOnboarding, DailyPoll, NutritionQuestionnaire, PlanQuestionnaire
-from app.bot.utils import chunk_text
+from app.bot.states import (
+    AthleteOnboarding,
+    CoachJoinFlow,
+    DailyPoll,
+    NutritionQuestionnaire,
+    PlanQuestionnaire,
+)
+from app.bot.utils import chunk_text, extract_plan_workouts, format_for_telegram
 from app.core.agent import run_agent
 from app.db import get_session
 from app.db.models import Role, User
 from app.db.repo import (
     add_plan,
+    add_nutrition_plan,
+    create_coach_join_request,
+    find_coach_by_key,
     get_athlete_by_user_id,
     get_coach_brand,
     update_athlete_nutrition,
@@ -41,8 +47,7 @@ router = Router(name="athlete")
 # ══════════════════════════════════════════════════════════════
 # Онбординг (анкета)
 # ══════════════════════════════════════════════════════════════
-SPORTS = ["Бег", "Плавание", "Велоспорт", "Футбол",
-          "Баскетбол", "Тяжёлая атлетика", "Теннис", "Другое"]
+SPORTS = ["Бег", "Плавание", "Баскетбол", "Велосипед"]
 LEVELS = ["Начинающий", "Любитель", "Полупрофессионал", "Профессионал"]
 GOALS = ["Похудение", "Набор мышечной массы", "Выносливость",
          "Подготовка к соревнованиям", "Общая физическая форма"]
@@ -127,7 +132,8 @@ async def ob_sessions(message: Message, state: FSMContext, user: User) -> None:
     await state.clear()
     await message.answer(
         "Отлично, анкета сохранена! 💪\n"
-        "Используй меню ниже или напиши любое сообщение — я отвечу как тренер.",
+        "Теперь выбери тренера через кнопку «👨‍🏫 Тренер» или команду /coach.\n"
+        "После принятия заявки тренером можно генерировать планы.",
         reply_markup=athlete_main_kb(),
     )
 
@@ -135,6 +141,78 @@ async def ob_sessions(message: Message, state: FSMContext, user: User) -> None:
 # ══════════════════════════════════════════════════════════════
 # Меню: кнопки -> команды
 # ══════════════════════════════════════════════════════════════
+
+# ── Выбор тренера ────────────────────────────────────────────
+@router.message(F.text == "👨‍🏫 Тренер")
+@router.message(Command("coach"))
+async def cmd_choose_coach(message: Message, state: FSMContext, user: User) -> None:
+    if not user or user.role != Role.ATHLETE or user.athlete is None:
+        await message.answer("Команда доступна только спортсменам (/start).")
+        return
+    if user.athlete.coach and user.athlete.coach.config:
+        cfg = user.athlete.coach.config
+        await message.answer(
+            f"Сейчас ты прикреплён к тренеру <b>{cfg.brand_name}</b>.\n"
+            f"ID тренера: <code>{cfg.coach_key}</code>\n\n"
+            "Чтобы отправить заявку другому тренеру, введи его ID."
+        )
+    else:
+        await message.answer(
+            "Введи ID тренера.\n"
+            "Тренер видит свой ID в /settings, например: <code>run-coach</code>.\n\n"
+            "Чтобы отменить — /cancel."
+        )
+    await state.set_state(CoachJoinFlow.waiting_coach_key)
+
+
+@router.message(Command("cancel"), CoachJoinFlow.waiting_coach_key)
+async def cancel_choose_coach(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Отменено.", reply_markup=athlete_main_kb())
+
+
+@router.message(CoachJoinFlow.waiting_coach_key)
+async def coach_key_entered(message: Message, state: FSMContext, user: User, bot: Bot) -> None:
+    key = (message.text or "").strip()
+    if not key:
+        await message.answer("Введи ID тренера или /cancel.")
+        return
+    async with get_session() as s:
+        athlete = await get_athlete_by_user_id(s, user.id)
+        if athlete is None:
+            await message.answer("Профиль спортсмена не найден. Нажми /start.")
+            await state.clear()
+            return
+        coach = await find_coach_by_key(s, key)
+        if coach is None or coach.config is None:
+            await message.answer("Тренер с таким ID не найден. Проверь ID и попробуй ещё раз.")
+            return
+        req = await create_coach_join_request(s, athlete.id, coach.id)
+        coach_tg_id = coach.user.telegram_id if coach.user else None
+        coach_name = coach.config.brand_name
+
+    await state.clear()
+    await message.answer(
+        f"✅ Заявка отправлена тренеру <b>{coach_name}</b>.\n"
+        "Когда тренер примет заявку, я пришлю приветственное сообщение.",
+        reply_markup=athlete_main_kb(),
+    )
+
+    if coach_tg_id:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Принять", callback_data=f"coach_req:accept:{req.id}"),
+                InlineKeyboardButton(text="❌ Отклонить", callback_data=f"coach_req:reject:{req.id}"),
+            ]
+        ])
+        await bot.send_message(
+            coach_tg_id,
+            "Новая заявка от спортсмена:\n"
+            f"<b>{athlete.name}</b>, {athlete.sport or 'спорт не указан'}, "
+            f"уровень: {athlete.level or '—'}.\n\n"
+            "Принять спортсмена?",
+            reply_markup=kb,
+        )
 
 # ── План: шаг 1 — спросить кол-во недель ─────────────────────
 @router.message(F.text == "📋 План")
@@ -145,6 +223,9 @@ async def cmd_plan(message: Message, state: FSMContext, user: User) -> None:
         return
     if not user.athlete.sport:
         await message.answer("Сначала заполни анкету. /start")
+        return
+    if not user.athlete.coach_id:
+        await message.answer("Сначала выбери тренера через кнопку «👨‍🏫 Тренер» или /coach.")
         return
 
     # /plan 2 → сразу генерируем, спрашивать не нужно
@@ -179,7 +260,7 @@ async def plan_weeks_chosen(cb: CallbackQuery, state: FSMContext, user: User) ->
     await _generate_plan(cb.message, state, user)
 
 
-# ── План: генерация + отправка PDF ───────────────────────────
+# ── План: генерация + отправка в Telegram ───────────────────
 async def _generate_plan(message: Message, state: FSMContext, user: User) -> None:
     data = await state.get_data()
     weeks = data.get("plan_weeks", 1)
@@ -203,17 +284,21 @@ async def _generate_plan(message: Message, state: FSMContext, user: User) -> Non
         base_program=base_program,
     )
 
+    workouts = extract_plan_workouts(response)
     async with get_session() as s:
-        await add_plan(s, athlete.id, title=f"План на {weeks} нед.", content=response, weeks=weeks)
+        await add_plan(
+            s,
+            athlete.id,
+            title=f"План на {weeks} нед.",
+            content=response,
+            weeks=weeks,
+            workouts=workouts,
+        )
 
     title = f"Тренировочный план на {weeks} нед. — {athlete.name}"
-    pdf = generate_pdf(title, response)
-    if pdf:
-        doc = BufferedInputFile(pdf, filename=f"plan_{weeks}w.pdf")
-        await message.answer_document(doc, caption=f"📋 {title}")
-    else:
-        for part in chunk_text(response):
-            await message.answer(part)
+    await message.answer(f"📋 <b>{title}</b>\nСохранено тренировок: {len(workouts)}")
+    for part in chunk_text(format_for_telegram(response)):
+        await message.answer(part)
 
 
 # ── Питание: шаг 1 — вход ────────────────────────────────────
@@ -225,6 +310,9 @@ async def cmd_nutrition(message: Message, state: FSMContext, user: User) -> None
         return
     if not user.athlete.sport:
         await message.answer("Сначала заполни анкету. /start")
+        return
+    if not user.athlete.coach_id:
+        await message.answer("Сначала выбери тренера через кнопку «👨‍🏫 Тренер» или /coach.")
         return
     await message.answer(
         "Для персонального плана питания мне нужны несколько данных.\n\n"
@@ -321,13 +409,12 @@ async def nutr_meals(message: Message, state: FSMContext, user: User) -> None:
     )
 
     title = f"План питания — {athlete.name}"
-    pdf = generate_pdf(title, response)
-    if pdf:
-        doc = BufferedInputFile(pdf, filename="nutrition_plan.pdf")
-        await message.answer_document(doc, caption=f"🍎 {title}")
-    else:
-        for part in chunk_text(response):
-            await message.answer(part)
+    async with get_session() as s:
+        await add_nutrition_plan(s, athlete.id, title=title, content=response)
+
+    await message.answer(f"🍎 <b>{title}</b>")
+    for part in chunk_text(format_for_telegram(response)):
+        await message.answer(part)
 
 
 # ── Самочувствие (быстрый вход в опрос) ──────────────────────

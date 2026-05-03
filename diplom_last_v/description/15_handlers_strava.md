@@ -4,9 +4,9 @@
 
 Это тонкая обёртка бота над интеграцией Strava. Бот:
 1. `/strava` — генерирует ссылку авторизации в Strava
-2. `/sync_strava` — вручную запускает импорт активностей
+2. `/sync_strava` — вручную запускает импорт активностей в журнал тренировок
 
-Сама OAuth-авторизация и сохранение токенов происходит в `integrations/strava.py` и `webapp/server.py` (callback).
+Сама OAuth-авторизация и сохранение токенов происходит в `integrations/strava.py` и `webapp/server.py` (callback). При синхронизации активность Strava дедуплицируется по `external_id` и, если рядом есть тренировка из плана, получает `plan_workout_id`.
 
 ## Код с объяснениями
 
@@ -84,5 +84,7 @@ async def cmd_sync_strava(message: Message, user: User | None) -> None:
 7. Пользователь закрывает браузер, возвращается в Telegram
 8. Пользователь: /sync_strava
 9. Бот: тянет последние 10 активностей из Strava API
-10. Записывает в таблицу training_logs (source="strava")
+10. Проверяет, что активность ещё не импортирована (`source="strava"`, `external_id`)
+11. Ищет ближайшую `PlanWorkout` за день до/после даты активности
+12. Записывает в таблицу `training_logs` и при возможности привязывает запись к плану через `plan_workout_id`
 ```

@@ -38,7 +38,8 @@ async def cmd_strava(message: Message, user: User | None) -> None:
     )
     await message.answer(
         "Нажми кнопку, чтобы авторизоваться в Strava.\n"
-        "После успешной авторизации я начну подтягивать твои активности.",
+        "После успешной авторизации используй /sync_strava.\n"
+        "Активности будут попадать в журнал и привязываться к ближайшей тренировке из плана по дате.",
         reply_markup=kb,
     )
 
@@ -57,4 +58,7 @@ async def cmd_sync_strava(message: Message, user: User | None) -> None:
     if added == 0:
         await message.answer("Новых активностей не найдено (или Strava ещё не подключена).")
     else:
-        await message.answer(f"✅ Добавлено {added} активностей в журнал.")
+        await message.answer(
+            f"✅ Добавлено {added} активностей в журнал.\n"
+            "Если дата совпала с планом, запись уже связана с конкретной тренировкой."
+        )

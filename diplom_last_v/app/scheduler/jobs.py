@@ -49,11 +49,9 @@ async def daily_poll_job(bot: Bot) -> None:
                 "Оцени усталость (1 — бодрость, 10 — истощение):",
                 reply_markup=scale_kb("fatigue"),
             )
-            # FSM переведёт пользователя в DailyPoll автоматически
-            # после первого клика (см. poll.py). Чтобы пользователь
-            # сразу попал в стейт waiting_fatigue, можно использовать
-            # MemoryStorage API — но для простоты считаем, что первая
-            # кнопка запускает poll.handler напрямую.
+            # poll.py обрабатывает первый callback fatigue:* без фильтра
+            # состояния, поэтому запланированное сообщение не зависит от
+            # того, успели ли мы заранее выставить FSM-state пользователю.
         except Exception as e:  # noqa: BLE001
             logger.warning(f"daily_poll: cannot notify {a.user.telegram_id}: {e}")
 

@@ -326,15 +326,6 @@ URL для OAuth-callback: после авторизации в Strava поль�
 ---
 
 ```python
-    FONT_DIR: str = "fonts"
-    FONT_REGULAR: str = "fonts/DejaVuSans.ttf"
-    FONT_BOLD: str = "fonts/DejaVuSans-Bold.ttf"
-```
-Пути к шрифтам для генерации PDF-отчётов. DejaVu Sans поддерживает кириллицу.
-
----
-
-```python
     WELLNESS_FATIGUE_WEIGHT: float = 5.0
     WELLNESS_SLEEP_WEIGHT: float = 5.0
     MIN_RESPONSE_QUALITY: float = 50.0
@@ -343,6 +334,8 @@ URL для OAuth-callback: после авторизации в Strava поль�
 - `WELLNESS_FATIGUE_WEIGHT` = 5.0 — вес усталости в wellness_score
 - `WELLNESS_SLEEP_WEIGHT` = 5.0 — вес сна в wellness_score
 - `MIN_RESPONSE_QUALITY` = 50.0 — минимальный порог качества ответа агента
+
+PDF-настройки и шрифты удалены из проекта: планы и питание теперь отправляются прямо в Telegram как HTML-сообщения.
 
 ---
 

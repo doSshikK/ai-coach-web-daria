@@ -9,13 +9,19 @@ from datetime import date
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app.bot.keyboards import athlete_main_kb, scale_kb, training_status_kb
 from app.bot.states import TrainingLogFlow
 from app.db import get_session
 from app.db.models import Role, User
-from app.db.repo import add_training_log, get_athlete_by_user_id, list_training_logs
+from app.db.repo import (
+    add_training_log,
+    get_athlete_by_user_id,
+    get_plan_workout,
+    list_available_plan_workouts,
+    list_training_logs,
+)
 
 router = Router(name="training_log")
 
@@ -27,8 +33,9 @@ async def cmd_log(message: Message, state: FSMContext, user: User | None) -> Non
         await message.answer("Только для спортсменов.")
         return
 
-    # Короткая форма: "/log" → показать последние + спросить, добавить ли
+    # Короткая форма: "/log" → показать последние записи и выбрать плановую тренировку.
     parts = (message.text or "").split(maxsplit=1)
+    athlete = None
     if len(parts) == 1 and parts[0].lower() != "📓 журнал":
         async with get_session() as s:
             athlete = await get_athlete_by_user_id(s, user.id)
@@ -41,14 +48,36 @@ async def cmd_log(message: Message, state: FSMContext, user: User | None) -> Non
                 )
             await message.answer("\n".join(lines))
 
+    async with get_session() as s:
+        athlete = athlete or await get_athlete_by_user_id(s, user.id)
+        workouts = await list_available_plan_workouts(s, athlete.id, limit=10) if athlete else []
+
+    if not workouts:
+        await message.answer(
+            "Нет запланированных тренировок для отметки.\n"
+            "Сначала сгенерируй план через «📋 План», затем возвращайся в журнал.",
+            reply_markup=athlete_main_kb(),
+        )
+        await state.clear()
+        return
+
+    rows = []
+    for w in workouts:
+        date_part = w.planned_date.isoformat() if w.planned_date else f"день {w.day_number}"
+        rows.append([
+            InlineKeyboardButton(
+                text=f"{date_part} · {w.workout_type} · {w.title[:28]}",
+                callback_data=f"log_workout:{w.id}",
+            )
+        ])
     await message.answer(
-        "Как называлась тренировка? (или /cancel чтобы отменить)",
-        reply_markup=ReplyKeyboardRemove(),
+        "Выбери тренировку из плана, которую хочешь отметить:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
-    await state.set_state(TrainingLogFlow.waiting_name)
+    await state.set_state(TrainingLogFlow.waiting_workout)
 
 
-@router.message(Command("cancel"), TrainingLogFlow.waiting_name)
+@router.message(Command("cancel"), TrainingLogFlow.waiting_workout)
 @router.message(Command("cancel"), TrainingLogFlow.waiting_status)
 @router.message(Command("cancel"), TrainingLogFlow.waiting_rpe)
 @router.message(Command("cancel"), TrainingLogFlow.waiting_notes)
@@ -57,15 +86,29 @@ async def cancel_log(message: Message, state: FSMContext) -> None:
     await message.answer("Отменено.", reply_markup=athlete_main_kb())
 
 
-@router.message(TrainingLogFlow.waiting_name)
-async def log_name(message: Message, state: FSMContext) -> None:
-    name = (message.text or "").strip()
-    if not name:
-        await message.answer("Нужно название (например: «Силовая — верх»).")
+@router.callback_query(TrainingLogFlow.waiting_workout, F.data.startswith("log_workout:"))
+async def log_workout_chosen(cb: CallbackQuery, state: FSMContext, user: User) -> None:
+    workout_id = int(cb.data.split(":", 1)[1])
+    async with get_session() as s:
+        athlete = await get_athlete_by_user_id(s, user.id)
+        workout = await get_plan_workout(s, athlete.id, workout_id) if athlete else None
+    if workout is None:
+        await cb.answer("Тренировка не найдена")
         return
-    await state.update_data(day_name=name)
-    await message.answer("Как выполнена?", reply_markup=training_status_kb())
+    await state.update_data(
+        plan_workout_id=workout.id,
+        day_name=workout.title,
+        planned_date=workout.planned_date.isoformat() if workout.planned_date else "",
+    )
+    await cb.message.edit_text(
+        f"Выбрана тренировка:\n"
+        f"<b>{workout.title}</b>\n"
+        f"Тип: {workout.workout_type}\n"
+        f"День: {workout.day_name}"
+    )
+    await cb.message.answer("Как выполнена?", reply_markup=training_status_kb())
     await state.set_state(TrainingLogFlow.waiting_status)
+    await cb.answer()
 
 
 @router.callback_query(TrainingLogFlow.waiting_status, F.data.startswith("log_status:"))
@@ -108,5 +151,6 @@ async def log_notes(message: Message, state: FSMContext, user: User) -> None:
             rpe=int(data["rpe"]),
             notes=notes,
             source="manual",
+            plan_workout_id=int(data["plan_workout_id"]),
         )
-    await message.answer("✅ Запись в журнал добавлена.", reply_markup=athlete_main_kb())
+    await message.answer("✅ Запись в журнал добавлена и привязана к тренировке из плана.", reply_markup=athlete_main_kb())
