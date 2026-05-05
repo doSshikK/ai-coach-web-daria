@@ -13,10 +13,11 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
-from aiogram.types import TelegramObject, User as AiogramUser
+from aiogram.types import CallbackQuery, Message, TelegramObject, User as AiogramUser
 from loguru import logger
 
 from app.config import config
+from app.bot.utils import active_generation, generation_busy_text
 from app.db import get_session
 from app.db.models import Role
 from app.db.repo import (
@@ -61,5 +62,17 @@ class UserContextMiddleware(BaseMiddleware):
                 user = await get_user_with_profile(s, tg_user.id)
 
             data["user"] = user
+
+        active = active_generation(tg_user.id)
+        if active and isinstance(event, (Message, CallbackQuery)):
+            text = generation_busy_text(active)
+            if isinstance(event, Message):
+                await event.answer(text)
+            elif isinstance(event, CallbackQuery):
+                await event.answer(
+                    f"Дождись результата: {active}.",
+                    show_alert=True,
+                )
+            return None
 
         return await handler(event, data)

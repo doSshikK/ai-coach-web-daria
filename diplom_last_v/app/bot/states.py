@@ -40,6 +40,8 @@ class CoachJoinFlow(StatesGroup):
 class PlanQuestionnaire(StatesGroup):
     """Уточняющий вопрос перед составлением тренировочного плана."""
     waiting_weeks = State()
+    waiting_weight = State()
+    waiting_height = State()
 
 
 class NutritionQuestionnaire(StatesGroup):

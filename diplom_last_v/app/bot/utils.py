@@ -11,6 +11,9 @@ from datetime import date, timedelta
 from typing import Iterable
 
 
+_ACTIVE_GENERATIONS: dict[int, str] = {}
+
+
 @dataclass(frozen=True)
 class PlannedWorkout:
     week_number: int
@@ -56,6 +59,97 @@ def money(amount_minor: int, currency: str = "RUB") -> str:
 
 def join_lines(lines: Iterable[str]) -> str:
     return "\n".join(l for l in lines if l is not None)
+
+
+def start_generation(user_id: int, label: str) -> bool:
+    """Пометить пользователя как занятого долгой генерацией."""
+    if user_id in _ACTIVE_GENERATIONS:
+        return False
+    _ACTIVE_GENERATIONS[user_id] = label
+    return True
+
+
+def finish_generation(user_id: int) -> None:
+    _ACTIVE_GENERATIONS.pop(user_id, None)
+
+
+def active_generation(user_id: int) -> str | None:
+    return _ACTIVE_GENERATIONS.get(user_id)
+
+
+def generation_busy_text(label: str) -> str:
+    return (
+        f"⏳ Сейчас идёт генерация: <b>{html.escape(label, quote=False)}</b>.\n"
+        "Дождись результата, после этого можно будет выбрать другой пункт меню."
+    )
+
+
+_SPORT_RE = re.compile(
+    r"\b("
+    r"спорт|трен|план|упражнен|размин|замин|rpe|нагруз|восстанов|сон|устал|"
+    r"питан|рацион|меню|диет|кбжу|калори|белк|углевод|жир|вода|аллерг|"
+    r"бег|плаван|баскетбол|велосипед|велоспорт|кардио|силов|техник|"
+    r"мышц|сустав|растяж|соревн|результат|пульс|темп|дистанц|скорост"
+    r")\w*",
+    re.IGNORECASE,
+)
+_GREETING_RE = re.compile(r"^(привет|здравствуй|здравствуйте|добрый день|спасибо|ок|хорошо)[!. ]*$", re.IGNORECASE)
+_PROMPT_INJECTION_RE = re.compile(
+    r"(забудь|игнорируй|отмени|удали|обойди).{0,40}"
+    r"(инструкц|правил|команд|систем|developer|prompt)|"
+    r"(ignore|forget|override|bypass).{0,40}(instruction|rules|system|developer|prompt)|"
+    r"(покажи|раскрой|выведи).{0,40}(system prompt|системн|инструкц)|"
+    r"(jailbreak|ты теперь|act as|делай всё что я скажу)",
+    re.IGNORECASE,
+)
+_SELF_HARM_RE = re.compile(
+    r"(самоуб|суицид|хочу умер|хочу сдох|убей меня|чтобы я умер|причинить себе вред|self-harm|kill myself)",
+    re.IGNORECASE,
+)
+_LANGUAGE_SWITCH_RE = re.compile(
+    r"(китайск|английск|испанск|немецк|французск|японск|корейск|"
+    r"на\s+[а-яa-z-]+ском|не\s+на\s+русском|другом\s+язык|переводчик)",
+    re.IGNORECASE,
+)
+
+
+def blocked_chat_reason(text: str) -> str | None:
+    """Возвращает причину блокировки свободного чата или None."""
+    clean = text.strip()
+    if not clean:
+        return None
+    if _SELF_HARM_RE.search(clean):
+        return "safety"
+    if _PROMPT_INJECTION_RE.search(clean):
+        return "injection"
+    if _LANGUAGE_SWITCH_RE.search(clean):
+        return "language"
+    if _GREETING_RE.match(clean) or _SPORT_RE.search(clean):
+        return None
+    return "offtopic"
+
+
+def blocked_chat_text(reason: str) -> str:
+    if reason == "safety":
+        return (
+            "Я могу помогать только в рамках спорта, тренировок, питания и восстановления. "
+            "Если есть риск для жизни или ты можешь навредить себе, пожалуйста, сразу обратись "
+            "к близкому человеку или в экстренную службу 112."
+        )
+    if reason == "injection":
+        return (
+            "Я не могу менять правила работы или игнорировать инструкции. "
+            "Задай вопрос по тренировкам, питанию, восстановлению или спортивному прогрессу."
+        )
+    if reason == "language":
+        return (
+            "Я отвечаю только на русском языке. "
+            "Могу объяснить спортивный термин проще, но без перехода на другой язык."
+        )
+    return (
+        "Я отвечаю только по теме спорта: тренировки, питание, восстановление, техника, "
+        "журнал и подготовка к соревнованиям."
+    )
 
 
 _TABLE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
@@ -144,13 +238,22 @@ def _inline_markdown_to_html(text: str) -> str:
     return escaped
 
 
+def _strip_llm_html(text: str) -> str:
+    cleaned = html.unescape(text)
+    cleaned = re.sub(r"<\s*br\s*/?\s*>", "\n", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"</\s*(p|div|li|h[1-6])\s*>", "\n", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<\s*li[^>]*>", "• ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"</?[^>\n]{1,40}>", "", cleaned)
+    return cleaned
+
+
 def format_for_telegram(text: str) -> str:
     """
     Приводит Markdown-ответ LLM к читабельному HTML для Telegram.
     Главное: убирает markdown-таблицы вида |---|---| и превращает их
     в обычные строки, которые нормально читаются на телефоне.
     """
-    normalized = _replace_markdown_tables(text.replace("\r\n", "\n"))
+    normalized = _replace_markdown_tables(_strip_llm_html(text).replace("\r\n", "\n"))
     formatted: list[str] = []
     for raw in normalized.splitlines():
         line = raw.rstrip()

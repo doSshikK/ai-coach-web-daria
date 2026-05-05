@@ -26,7 +26,16 @@ from app.bot.states import (
     NutritionQuestionnaire,
     PlanQuestionnaire,
 )
-from app.bot.utils import chunk_text, extract_plan_workouts, format_for_telegram
+from app.bot.utils import (
+    blocked_chat_reason,
+    blocked_chat_text,
+    chunk_text,
+    extract_plan_workouts,
+    finish_generation,
+    format_for_telegram,
+    generation_busy_text,
+    start_generation,
+)
 from app.core.agent import run_agent
 from app.db import get_session
 from app.db.models import Role, User
@@ -233,7 +242,7 @@ async def cmd_plan(message: Message, state: FSMContext, user: User) -> None:
     if len(parts) > 1 and parts[1].isdigit():
         weeks = max(1, min(4, int(parts[1])))
         await state.update_data(plan_weeks=weeks)
-        await _generate_plan(message, state, user)
+        await _ask_plan_weight(message, state, user)
         return
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -254,51 +263,137 @@ async def cmd_plan(message: Message, state: FSMContext, user: User) -> None:
 @router.callback_query(PlanQuestionnaire.waiting_weeks, F.data.startswith("plan_weeks:"))
 async def plan_weeks_chosen(cb: CallbackQuery, state: FSMContext, user: User) -> None:
     weeks = int(cb.data.split(":")[1])
-    await cb.message.edit_text(f"Выбрано: {weeks} нед. ⏳ Формирую план…")
+    await cb.message.edit_text(f"Выбрано: {weeks} нед.")
     await state.update_data(plan_weeks=weeks)
     await cb.answer()
-    await _generate_plan(cb.message, state, user)
+    await _ask_plan_weight(cb.message, state, user)
+
+
+@router.callback_query(PlanQuestionnaire.waiting_weeks)
+async def plan_weeks_waiting_callback(cb: CallbackQuery) -> None:
+    await cb.answer("Сначала выбери количество недель для плана.", show_alert=True)
+
+
+@router.message(Command("cancel"), PlanQuestionnaire.waiting_weeks)
+@router.message(Command("cancel"), PlanQuestionnaire.waiting_weight)
+@router.message(Command("cancel"), PlanQuestionnaire.waiting_height)
+@router.message(Command("cancel"), NutritionQuestionnaire.waiting_weight)
+@router.message(Command("cancel"), NutritionQuestionnaire.waiting_height)
+@router.message(Command("cancel"), NutritionQuestionnaire.waiting_restrictions)
+@router.message(Command("cancel"), NutritionQuestionnaire.waiting_meals)
+async def cancel_athlete_questionnaire(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Отменено.", reply_markup=athlete_main_kb())
+
+
+@router.message(PlanQuestionnaire.waiting_weeks)
+async def plan_weeks_waiting_message(message: Message) -> None:
+    await message.answer("Выбери количество недель кнопкой выше или отправь /cancel.")
+
+
+@router.callback_query(PlanQuestionnaire.waiting_weight)
+@router.callback_query(PlanQuestionnaire.waiting_height)
+@router.callback_query(NutritionQuestionnaire.waiting_weight)
+@router.callback_query(NutritionQuestionnaire.waiting_height)
+@router.callback_query(NutritionQuestionnaire.waiting_restrictions)
+@router.callback_query(NutritionQuestionnaire.waiting_meals)
+async def questionnaire_waiting_callback(cb: CallbackQuery) -> None:
+    await cb.answer("Заверши текущий ввод текстом или отправь /cancel.", show_alert=True)
+
+
+async def _ask_plan_weight(message: Message, state: FSMContext, user: User) -> None:
+    current = user.athlete.weight_kg if user.athlete else None
+    suffix = f" Текущий вес в профиле: {current:g} кг." if current else ""
+    await message.answer(
+        "Укажи текущий вес для расчёта силовой нагрузки и рабочих весов (кг, например: 75 или 82.5)."
+        + suffix
+    )
+    await state.set_state(PlanQuestionnaire.waiting_weight)
+
+
+@router.message(PlanQuestionnaire.waiting_weight)
+async def plan_weight(message: Message, state: FSMContext) -> None:
+    text = (message.text or "").strip().replace(",", ".")
+    try:
+        weight = float(text)
+        if not (30.0 <= weight <= 250.0):
+            raise ValueError
+    except ValueError:
+        await message.answer("Введи вес числом от 30 до 250 кг, например: 75 или 82.5")
+        return
+    await state.update_data(plan_weight_kg=weight)
+    await message.answer("Теперь укажи рост в сантиметрах, например: 178.")
+    await state.set_state(PlanQuestionnaire.waiting_height)
+
+
+@router.message(PlanQuestionnaire.waiting_height)
+async def plan_height(message: Message, state: FSMContext, user: User) -> None:
+    text = (message.text or "").strip()
+    if not text.isdigit() or not (100 <= int(text) <= 250):
+        await message.answer("Введи рост числом от 100 до 250 см, например: 178")
+        return
+    await state.update_data(plan_height_cm=int(text))
+    await message.answer("⏳ Формирую тренировочный план. Это может занять немного времени…")
+    await _generate_plan(message, state, user)
 
 
 # ── План: генерация + отправка в Telegram ───────────────────
 async def _generate_plan(message: Message, state: FSMContext, user: User) -> None:
     data = await state.get_data()
     weeks = data.get("plan_weeks", 1)
-    await state.clear()
+    if not start_generation(user.telegram_id, "тренировочного плана"):
+        await message.answer(generation_busy_text("тренировочного плана"))
+        return
 
     athlete = user.athlete
-    async with get_session() as s:
-        brand, base_program = await get_coach_brand(s, athlete.coach_id)
+    weight_kg = data.get("plan_weight_kg") or athlete.weight_kg
+    height_cm = data.get("plan_height_cm") or athlete.height_cm
+    try:
+        await state.clear()
+        async with get_session() as s:
+            await update_athlete_nutrition(
+                s,
+                athlete.id,
+                weight_kg=weight_kg,
+                height_cm=height_cm,
+            )
+            brand, base_program = await get_coach_brand(s, athlete.coach_id)
 
-    response = await run_agent(
-        f"Составь план тренировок на {weeks} нед. Сформируй инструментом generate_training_plan.",
-        athlete={
-            "name": athlete.name,
-            "age": athlete.age,
-            "sport": athlete.sport,
-            "level": athlete.level,
-            "goal": athlete.goal,
-            "sessions_per_week": athlete.sessions_per_week,
-        },
-        brand_name=brand,
-        base_program=base_program,
-    )
-
-    workouts = extract_plan_workouts(response)
-    async with get_session() as s:
-        await add_plan(
-            s,
-            athlete.id,
-            title=f"План на {weeks} нед.",
-            content=response,
-            weeks=weeks,
-            workouts=workouts,
+        response = await run_agent(
+            f"Составь план тренировок на {weeks} нед. Сформируй инструментом generate_training_plan.",
+            athlete={
+                "name": athlete.name,
+                "age": athlete.age,
+                "sport": athlete.sport,
+                "level": athlete.level,
+                "goal": athlete.goal,
+                "sessions_per_week": athlete.sessions_per_week,
+                "weight_kg": weight_kg,
+                "height_cm": height_cm,
+            },
+            brand_name=brand,
+            base_program=base_program,
+            forced_tool="generate_training_plan",
+            tool_args={"weeks": weeks, "focus": athlete.goal or "общая подготовка"},
         )
 
-    title = f"Тренировочный план на {weeks} нед. — {athlete.name}"
-    await message.answer(f"📋 <b>{title}</b>\nСохранено тренировок: {len(workouts)}")
-    for part in chunk_text(format_for_telegram(response)):
-        await message.answer(part)
+        workouts = extract_plan_workouts(response)
+        async with get_session() as s:
+            await add_plan(
+                s,
+                athlete.id,
+                title=f"План на {weeks} нед.",
+                content=response,
+                weeks=weeks,
+                workouts=workouts,
+            )
+
+        title = f"Тренировочный план на {weeks} нед. — {athlete.name}"
+        await message.answer(f"📋 <b>{title}</b>\nСохранено тренировок: {len(workouts)}")
+        for part in chunk_text(format_for_telegram(response)):
+            await message.answer(part)
+    finally:
+        finish_generation(user.telegram_id)
 
 
 # ── Питание: шаг 1 — вход ────────────────────────────────────
@@ -356,6 +451,13 @@ async def nutr_height(message: Message, state: FSMContext) -> None:
 @router.message(NutritionQuestionnaire.waiting_restrictions)
 async def nutr_restrictions(message: Message, state: FSMContext) -> None:
     restrictions = (message.text or "нет").strip()
+    blocked_reason = blocked_chat_reason(restrictions)
+    if blocked_reason in ("safety", "injection"):
+        await message.answer(
+            blocked_chat_text(blocked_reason)
+            + "\n\nДля плана питания просто перечисли продукты, которые нельзя: например «орехи, лактоза»."
+        )
+        return
     await state.update_data(dietary_restrictions=restrictions)
     await message.answer(
         "Сколько раз в день ты обычно питаешься?\n"
@@ -373,48 +475,59 @@ async def nutr_meals(message: Message, state: FSMContext, user: User) -> None:
         return
     meals = int(text)
     data = await state.get_data()
-    await state.clear()
+    if not start_generation(user.telegram_id, "плана питания"):
+        await message.answer(generation_busy_text("плана питания"))
+        return
 
     athlete = user.athlete
 
-    async with get_session() as s:
-        await update_athlete_nutrition(
-            s,
-            athlete.id,
-            weight_kg=data.get("weight_kg"),
-            height_cm=data.get("height_cm"),
-            dietary_restrictions=data.get("dietary_restrictions"),
-            meals_per_day=meals,
+    try:
+        await state.clear()
+        async with get_session() as s:
+            await update_athlete_nutrition(
+                s,
+                athlete.id,
+                weight_kg=data.get("weight_kg"),
+                height_cm=data.get("height_cm"),
+                dietary_restrictions=data.get("dietary_restrictions"),
+                meals_per_day=meals,
+            )
+            brand, base_program = await get_coach_brand(s, athlete.coach_id)
+
+        await message.answer("⏳ Готовлю персональный план питания…")
+
+        response = await run_agent(
+            "Составь персональный план питания через инструмент nutrition_recommendation для тренировочного дня.",
+            athlete={
+                "name": athlete.name,
+                "age": athlete.age,
+                "sport": athlete.sport,
+                "level": athlete.level,
+                "goal": athlete.goal,
+                "sessions_per_week": athlete.sessions_per_week,
+                "weight_kg": data.get("weight_kg"),
+                "height_cm": data.get("height_cm"),
+                "dietary_restrictions": data.get("dietary_restrictions"),
+                "meals_per_day": meals,
+            },
+            brand_name=brand,
+            base_program=base_program,
+            forced_tool="nutrition_recommendation",
+            tool_args={
+                "training_day": "тренировочный",
+                "specific_goal": athlete.goal or "поддержка тренировочного процесса",
+            },
         )
-        brand, base_program = await get_coach_brand(s, athlete.coach_id)
 
-    await message.answer("⏳ Готовлю персональный план питания…")
+        title = f"План питания — {athlete.name}"
+        async with get_session() as s:
+            await add_nutrition_plan(s, athlete.id, title=title, content=response)
 
-    response = await run_agent(
-        "Составь персональный план питания через инструмент nutrition_recommendation для тренировочного дня.",
-        athlete={
-            "name": athlete.name,
-            "age": athlete.age,
-            "sport": athlete.sport,
-            "level": athlete.level,
-            "goal": athlete.goal,
-            "sessions_per_week": athlete.sessions_per_week,
-            "weight_kg": data.get("weight_kg"),
-            "height_cm": data.get("height_cm"),
-            "dietary_restrictions": data.get("dietary_restrictions"),
-            "meals_per_day": meals,
-        },
-        brand_name=brand,
-        base_program=base_program,
-    )
-
-    title = f"План питания — {athlete.name}"
-    async with get_session() as s:
-        await add_nutrition_plan(s, athlete.id, title=title, content=response)
-
-    await message.answer(f"🍎 <b>{title}</b>")
-    for part in chunk_text(format_for_telegram(response)):
-        await message.answer(part)
+        await message.answer(f"🍎 <b>{title}</b>")
+        for part in chunk_text(format_for_telegram(response)):
+            await message.answer(part)
+    finally:
+        finish_generation(user.telegram_id)
 
 
 # ── Самочувствие (быстрый вход в опрос) ──────────────────────

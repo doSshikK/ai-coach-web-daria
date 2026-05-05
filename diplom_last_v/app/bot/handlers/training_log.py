@@ -26,6 +26,11 @@ from app.db.repo import (
 router = Router(name="training_log")
 
 
+def _format_log_line(log) -> str:
+    rpe_part = "" if log.status == "пропущено" else f" · RPE {log.rpe}"
+    return f"• {log.log_date} — {log.day_name}: {log.status}{rpe_part}"
+
+
 @router.message(Command("log"))
 @router.message(F.text == "📓 Журнал")
 async def cmd_log(message: Message, state: FSMContext, user: User | None) -> None:
@@ -43,9 +48,7 @@ async def cmd_log(message: Message, state: FSMContext, user: User | None) -> Non
         if logs:
             lines = ["<b>Журнал за неделю:</b>"]
             for log in logs:
-                lines.append(
-                    f"• {log.log_date} — {log.day_name}: {log.status} (RPE {log.rpe})"
-                )
+                lines.append(_format_log_line(log))
             await message.answer("\n".join(lines))
 
     async with get_session() as s:
@@ -112,10 +115,36 @@ async def log_workout_chosen(cb: CallbackQuery, state: FSMContext, user: User) -
 
 
 @router.callback_query(TrainingLogFlow.waiting_status, F.data.startswith("log_status:"))
-async def log_status(cb: CallbackQuery, state: FSMContext) -> None:
+async def log_status(cb: CallbackQuery, state: FSMContext, user: User) -> None:
     status = cb.data.split(":", 1)[1]
     await state.update_data(status=status)
     await cb.message.edit_text(f"Статус: <b>{status}</b>")
+    if status == "пропущено":
+        data = await state.get_data()
+        await state.clear()
+        async with get_session() as s:
+            athlete = await get_athlete_by_user_id(s, user.id)
+            if athlete is None:
+                await cb.message.answer("Нет профиля спортсмена.", reply_markup=athlete_main_kb())
+                await cb.answer()
+                return
+            await add_training_log(
+                s,
+                athlete.id,
+                log_date=date.today(),
+                day_name=data["day_name"],
+                status=status,
+                rpe=0,
+                notes="",
+                source="manual",
+                plan_workout_id=int(data["plan_workout_id"]),
+            )
+        await cb.message.answer(
+            "✅ Пропуск сохранён. RPE и заметки не требуются.",
+            reply_markup=athlete_main_kb(),
+        )
+        await cb.answer()
+        return
     await cb.message.answer("Оцени RPE — воспринимаемое усилие (1–10):",
                              reply_markup=scale_kb("rpe"))
     await state.set_state(TrainingLogFlow.waiting_rpe)
@@ -148,7 +177,7 @@ async def log_notes(message: Message, state: FSMContext, user: User) -> None:
             log_date=date.today(),
             day_name=data["day_name"],
             status=data["status"],
-            rpe=int(data["rpe"]),
+            rpe=int(data.get("rpe") or 0),
             notes=notes,
             source="manual",
             plan_workout_id=int(data["plan_workout_id"]),

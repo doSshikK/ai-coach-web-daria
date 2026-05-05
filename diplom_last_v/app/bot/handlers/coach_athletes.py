@@ -204,7 +204,8 @@ async def _show_logs(cb: CallbackQuery, athlete_id: int) -> None:
     lines = ["<b>Выполненные тренировки</b>"]
     for log in logs[:20]:
         planned = f" · план: {log.plan_workout.title}" if log.plan_workout else ""
-        lines.append(f"• {log.log_date} · {log.status} · RPE {log.rpe} · {log.day_name}{planned}")
+        rpe_part = "" if log.status == "пропущено" else f" · RPE {log.rpe}"
+        lines.append(f"• {log.log_date} · {log.status}{rpe_part} · {log.day_name}{planned}")
     await cb.message.edit_text(
         "\n".join(lines) if logs else "Выполненных тренировок пока нет.",
         reply_markup=_athlete_menu(athlete_id),
