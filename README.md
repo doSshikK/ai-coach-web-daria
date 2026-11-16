@@ -1,5 +1,25 @@
 # 🏋️ AI Coach — Telegram-бот + Web Mini-App (v3)
 
+## Учебный веб-кабинет
+
+Веб-кабинет тренера открывается на `localhost`. В нём можно разобрать три вымышленных сценария и посмотреть, как агент предлагает черновик или передаёт решение тренеру. Данные учебной карточки загружаются из примеров в коде.
+
+Запустите Ollama с моделью `lfm2.5-thinking:latest`. Если модели ещё нет, загрузите её командой `ollama pull lfm2.5-thinking`. Затем из корня репозитория выполните:
+
+```sh
+cd diplom_last_v
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn app.webapp.demo:app --host 127.0.0.1 --port 8080
+```
+
+Если зависимости уже установлены, активируйте готовое окружение и запустите `uvicorn`. Кабинет доступен по адресу [http://127.0.0.1:8080](http://127.0.0.1:8080/). Локальный API Ollama работает без ключа. При необходимости имя установленной модели можно указать в переменной `OLLAMA_MODEL` в корневом `.env`.
+
+OpenCode подключается к этой же модели по конфигурации из `opencode.json`. Из корня проекта на Mac запустите `"$HOME/.opencode/bin/opencode"`. Учебные случаи и ожидаемые результаты описаны в `diplom_last_v/tests/test_demo_analysis.py`.
+
+## Дипломная версия с Telegram
+
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
 [![aiogram](https://img.shields.io/badge/aiogram-3-green.svg)](https://docs.aiogram.dev)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110-teal.svg)](https://fastapi.tiangolo.com)

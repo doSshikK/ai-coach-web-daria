@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Кабинет тренера AI Coach. Журнал, самочувствие и анализ тренировочной недели.">
+  <title>AI Coach · Кабинет тренера</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame topbar-inner">
+      <a class="brand" href="/" aria-label="AI Coach, главная">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        AI Coach
+      </a>
+      <span class="product-label">Кабинет тренера</span>
+      <span class="demo-label"><span aria-hidden="true"></span> Учебный режим</span>
+    </div>
+  </header>
+
+  <main class="frame">
+    <div class="toolbar">
+      <p id="period" class="period">Тренировочная неделя</p>
+      <div class="scenario">
+        <label for="scenario">Сценарий</label>
+        <select id="scenario">
+          <option value="regular">Обычная неделя</option>
+          <option value="missing">Не хватает данных</option>
+          <option value="review">Нужна проверка</option>
+        </select>
+      </div>
+    </div>
+    <p id="load-error" class="notification" role="alert" hidden></p>
+
+    <section class="profile" aria-labelledby="athlete">
+      <div class="profile-left">
+        <div class="avatar" aria-hidden="true">АС</div>
+        <div>
+          <p id="sport" class="profile-sport">Спортсмен</p>
+          <h1 id="athlete">Карточка спортсмена</h1>
+          <p id="goal" class="goal"></p>
+        </div>
+      </div>
+      <div class="profile-metrics">
+        <div><strong id="training-count">—</strong><span>Тренировки</span></div>
+        <div><strong id="rpe-total">—</strong><span>Сумма RPE</span></div>
+        <div><strong id="wellness">—</strong><span>Самочувствие</span></div>
+      </div>
+    </section>
+
+    <div class="columns">
+      <div class="details">
+        <section class="panel" aria-labelledby="journal-heading">
+          <div class="section-head">
+            <h2 id="journal-heading">Журнал тренировок</h2>
+            <span class="meta">Усилие · RPE / 10</span>
+          </div>
+          <ul class="entries" id="journal"></ul>
+        </section>
+        <section class="panel" aria-labelledby="wellbeing-heading">
+          <div class="section-head">
+            <h2 id="wellbeing-heading">Самочувствие</h2>
+            <span class="meta">Шкала от 1 до 10</span>
+          </div>
+          <ul class="entries" id="wellbeing"></ul>
+        </section>
+        <section class="panel" aria-labelledby="plan-heading">
+          <div class="section-head"><h2 id="plan-heading">План на следующую неделю</h2></div>
+          <ul class="entries" id="plan"></ul>
+        </section>
+      </div>
+
+      <section class="panel analysis" aria-labelledby="analysis-heading">
+        <div class="analysis-header">
+          <span class="analysis-mark" aria-hidden="true">✦</span>
+          <h2 id="analysis-heading">Анализ недели</h2>
+          <p>Сравните план с фактической нагрузкой и самочувствием. Решение по плану остаётся за тренером.</p>
+          <button type="button" id="analyze" disabled>Проанализировать неделю <span aria-hidden="true">↗</span></button>
+        </div>
+        <div id="analysis-feedback" class="analysis-feedback" aria-live="polite" hidden></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
