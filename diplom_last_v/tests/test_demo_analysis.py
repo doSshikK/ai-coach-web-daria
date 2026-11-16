@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 import pytest
 
+from app.core.weekly import ModelDecision
 from app.webapp import demo
 
 
@@ -30,7 +31,7 @@ def test_week_analysis(monkeypatch, missing, checkin, option, expected, has_draf
     for field in missing:
         week[field] = type(week[field])()
     monkeypatch.setattr(demo, "week_snapshot", lambda scenario: week)
-    decision = demo.ModelDecision(option=option) if option else None
+    decision = ModelDecision(option=option) if option else None
     model = AsyncMock(return_value=decision)
     monkeypatch.setattr(demo, "choose_option", model)
 

@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block title %}Приглашение · AI Coach{% endblock %}
+{% block content %}
+<a class="back-link" href="/athletes/{{ athlete.id }}">← К карточке спортсмена</a>
+<section class="panel form-panel narrow">
+  <h1>Приглашение для {{ athlete.name }}</h1>
+  <p>Передайте спортсмену адрес активации и одноразовый код. Код действует 24 часа.</p>
+  <div class="stack">
+    <label>Адрес активации<input readonly value="{{ url }}"></label>
+    <label>Код приглашения<input id="invite-code" readonly value="{{ code }}" spellcheck="false"></label>
+    <button class="button secondary" type="button" data-copy="invite-code">Скопировать код</button>
+    <p class="help">На этом Mac спортсмен может открыть страницу активации в другом профиле браузера или после выхода из кабинета тренера.</p>
+  </div>
+</section>
+{% endblock %}

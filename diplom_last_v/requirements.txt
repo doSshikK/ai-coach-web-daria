@@ -13,7 +13,7 @@ aiogram>=3.4.0            # асинхронный фреймворк для Tel
 aiohttp>=3.9.0            # http-клиент для aiogram + внешних API
 
 # ── Веб-приложение (дашборд тренера + OAuth callback'и) ──────
-fastapi>=0.110.0
+fastapi>=0.114.0
 uvicorn[standard]>=0.27.0
 jinja2>=3.1.3             # шаблоны HTML для веб-мини-приложения
 httpx>=0.27.0             # асинхронный http (Strava, YooKassa)
@@ -31,6 +31,7 @@ apscheduler>=3.10.4       # периодические опросы, напом�
 python-dotenv>=1.0.0
 pydantic>=2.0.0
 pydantic-settings>=2.2.0  # типизированный AppConfig из .env
+python-multipart>=0.0.22  # обработка форм автономного веб-кабинета
 loguru>=0.7.0
 
 # ── Визуализация (для веб-дашборда) ──────────────────────────

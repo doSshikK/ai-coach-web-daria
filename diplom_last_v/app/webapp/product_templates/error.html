@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}AI Coach{% endblock %}
+{% block content %}
+<section class="panel form-panel narrow">
+  <h1>Действие не выполнено</h1>
+  <p role="alert">{{ message }}</p>
+  <div class="actions"><button class="button secondary" type="button" data-back>Вернуться назад</button><a class="button primary" href="/">Открыть кабинет</a></div>
+</section>
+{% endblock %}

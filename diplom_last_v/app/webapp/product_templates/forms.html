@@ -1,0 +1,23 @@
+{% macro profile_fields(athlete=none) %}
+<label>Имя спортсмена<input name="name" required maxlength="80" placeholder="Например, Алина Смирнова" value="{{ athlete.name if athlete else '' }}"></label>
+<label>Вид спорта<input name="sport" required maxlength="80" placeholder="Например, бег" value="{{ athlete.sport if athlete else '' }}"></label>
+<label>Цель<textarea name="goal" rows="2" required maxlength="220" placeholder="Например, подготовиться к забегу на 10 км">{{ athlete.goal if athlete else '' }}</textarea></label>
+{% endmacro %}
+
+{% macro workout_fields(today, workout=none) %}
+<div class="field-pair">
+  <label>Дата<input type="date" name="day" required min="{{ today }}" value="{{ workout.date if workout else today }}"></label>
+  <label>Длительность, мин<input type="number" name="minutes" min="1" max="600" required value="{{ workout.minutes if workout else '30' }}"></label>
+</div>
+<label>Название<input name="title" maxlength="100" required value="{{ workout.title if workout else '' }}" placeholder="Например, лёгкий бег"></label>
+<label>Описание<textarea name="instructions" rows="2" maxlength="800">{{ workout.instructions if workout else '' }}</textarea></label>
+<details class="optional" {% if workout and workout.recovery_title %}open{% endif %}>
+  <summary>Вариант восстановления</summary>
+  <p class="help">Агент сможет предложить этот вариант. Замена появится в плане после утверждения тренером.</p>
+  <div class="field-pair recovery-fields">
+    <label>Название<input name="recovery_title" maxlength="100" value="{{ workout.recovery_title if workout else '' }}"></label>
+    <label>Длительность, мин<input type="number" name="recovery_minutes" min="1" max="600" value="{{ workout.recovery_minutes or '' if workout else '' }}"></label>
+  </div>
+  <label>Описание<textarea name="recovery_instructions" rows="2" maxlength="800">{{ workout.recovery_instructions if workout else '' }}</textarea></label>
+</details>
+{% endmacro %}

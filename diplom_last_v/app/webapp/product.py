@@ -1,0 +1,654 @@
+"""Автономный веб-кабинет тренера и спортсменов."""
+
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
+import hashlib
+import hmac
+import json
+from pathlib import Path
+import secrets
+import sqlite3
+import time
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app.core.weekly import ModelUnavailable, analyze_snapshot, choose_option
+from app.webapp import product_store as store
+
+HERE = Path(__file__).parent
+COOKIE = "aicoach_session"
+CSRF_COOKIE = "aicoach_csrf"
+CSRF_SECRET = secrets.token_bytes(32)
+SESSION_AGE = 7 * 24 * 60 * 60
+INVITE_AGE = 24 * 60 * 60
+MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
+          "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
+TABS = {"overview": "Обзор", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
+NOTICES = {
+    "activated": "Кабинет спортсмена активирован.",
+    "profile": "Карточка сохранена.",
+    "plan": "План обновлён.",
+    "removed": "Тренировка удалена из плана.",
+    "journal": "Тренировка записана в журнал.",
+    "checkin": "Самочувствие сохранено.",
+    "analysis": "Анализ сохранён. Проверьте результат.",
+    "approved": "Решение подтверждено. Спортсмен видит актуальный план.",
+    "declined": "Предложение отклонено.",
+    "acknowledged": "Результат отмечен как просмотренный.",
+}
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    store.initialize()
+    yield
+
+
+def csrf_signature(nonce: str) -> str:
+    return hmac.new(CSRF_SECRET, nonce.encode(), hashlib.sha256).hexdigest()
+
+
+def valid_csrf(request: Request) -> str:
+    token = request.cookies.get(CSRF_COOKIE, "")
+    nonce, _, signature = token.partition(".")
+    if len(nonce) == 32 and len(signature) == 64 and signature.isascii() and hmac.compare_digest(
+        csrf_signature(nonce), signature,
+    ):
+        return token
+    return ""
+
+
+async def check_csrf(request: Request):
+    if request.method == "POST":
+        expected = valid_csrf(request)
+        token = (await request.form()).get("csrf", "")
+        if not expected or not isinstance(token, str) or not token.isascii() or not hmac.compare_digest(expected, token):
+            raise HTTPException(403, "Форма устарела. Откройте кабинет заново и повторите действие.")
+
+
+app = FastAPI(
+    title="AI Coach", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
+    dependencies=[Depends(check_csrf)],
+)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.mount("/static/shared", StaticFiles(directory=HERE / "static" / "demo"), name="shared")
+app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
+templates = Jinja2Templates(directory=str(HERE / "product_templates"))
+
+
+def display_date(value: str) -> str:
+    parsed = date.fromisoformat(value)
+    return f"{parsed.day} {MONTHS[parsed.month - 1]}"
+
+
+def display_timestamp(value: int) -> str:
+    stamp = datetime.fromtimestamp(value, store.timezone())
+    return f"{display_date(stamp.date().isoformat())}, {stamp:%H:%M}"
+
+
+templates.env.filters.update(day=display_date, stamp=display_timestamp)
+
+
+def db_connection():
+    with store.connection() as db:
+        yield db
+
+
+DB = Annotated[sqlite3.Connection, Depends(db_connection)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+Detail = Annotated[str, StringConstraints(strip_whitespace=True, max_length=800)]
+Rating = Annotated[int, Field(ge=1, le=10)]
+Minutes = Annotated[int, Field(ge=1, le=600)]
+
+
+class Credentials(BaseModel):
+    login: Annotated[str, StringConstraints(
+        strip_whitespace=True, to_lower=True, min_length=3, max_length=40, pattern=r"^[a-zA-Z0-9_.-]+$",
+    )]
+    password: str = Field(min_length=10, max_length=128)
+
+
+class SetupForm(Credentials):
+    name: Name
+
+
+class ActivationForm(Credentials):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=80)]
+
+
+class ProfileForm(BaseModel):
+    name: Name
+    sport: Name
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
+    fatigue_limit: Rating = 8
+    sleep_limit: Rating = 4
+
+
+class WorkoutForm(BaseModel):
+    day: date
+    title: Title
+    minutes: Minutes
+    instructions: Detail = ""
+    recovery_title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+    recovery_minutes: Minutes | None = None
+    recovery_instructions: Detail = ""
+
+    @field_validator("recovery_minutes", mode="before")
+    @classmethod
+    def empty_minutes(cls, value):
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def validate_recovery(self):
+        if bool(self.recovery_title) != (self.recovery_minutes is not None):
+            raise ValueError("Укажите и название, и длительность варианта восстановления.")
+        if self.recovery_minutes is not None and self.recovery_minutes > self.minutes:
+            raise ValueError("Длительность восстановления не должна превышать длительность занятия.")
+        return self
+
+    def fields(self) -> tuple:
+        return (self.day.isoformat(), self.title, self.minutes, self.instructions,
+                self.recovery_title, self.recovery_minutes, self.recovery_instructions)
+
+
+class JournalForm(BaseModel):
+    day: date
+    workout_id: int | None = None
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+    status: Literal["Выполнено", "Частично", "Пропущено"]
+    rpe: int | None = Field(default=None, ge=0, le=10)
+    notes: Detail = ""
+
+    @field_validator("workout_id", "rpe", mode="before")
+    @classmethod
+    def empty_number(cls, value):
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def validate_entry(self):
+        if (self.status != "Пропущено" and self.rpe is None) or (self.workout_id is None and not self.title):
+            raise ValueError("Укажите тренировку и усилие для выполненного занятия.")
+        return self
+
+
+class CheckinForm(BaseModel):
+    day: date
+    fatigue: Rating
+    sleep_quality: Rating
+    has_pain: bool = False
+    pain: Detail = ""
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def password_hash(password: str, salt: bytes | None = None) -> str:
+    salt = secrets.token_bytes(16) if salt is None else salt
+    hashed = hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
+    return salt.hex() + ":" + hashed.hex()
+
+
+DUMMY_HASH = password_hash("fixed-placeholder-for-verification")
+
+
+def render(request: Request, template: str, status: int = 200, **context):
+    return templates.TemplateResponse(
+        request=request, name=template, status_code=status,
+        context={"notice": NOTICES.get(request.query_params.get("notice")), "csrf": request.state.csrf, **context},
+    )
+
+
+def redirect(path: str, notice: str | None = None) -> RedirectResponse:
+    if notice:
+        path += ("&" if "?" in path else "?") + "notice=" + notice
+    return RedirectResponse(path, status_code=303)
+
+
+def profile_url(athlete: int, tab: str = "overview") -> str:
+    return f"/athletes/{athlete}?tab={tab}"
+
+
+def current_account(request: Request, db: DB) -> sqlite3.Row | None:
+    token = request.cookies.get(COOKIE, "")
+    if not token or len(token) > 128:
+        return None
+    return db.execute(
+        """SELECT a.id, a.name, a.role, a.athlete_id FROM access_sessions AS s
+           JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = ? AND s.expires > ?""",
+        (digest(token), int(time.time())),
+    ).fetchone()
+
+
+Account = Annotated[sqlite3.Row | None, Depends(current_account)]
+
+
+def require(account: sqlite3.Row | None, role: str | None = None) -> sqlite3.Row:
+    if account is None:
+        raise HTTPException(401)
+    if role and account["role"] != role:
+        raise HTTPException(403, "Это действие доступно тренеру или спортсмену в его собственном кабинете.")
+    return account
+
+
+def athlete_for(db: sqlite3.Connection, account: sqlite3.Row | None, athlete_id: int) -> sqlite3.Row:
+    identity = require(account)
+    if identity["role"] == "athlete" and identity["athlete_id"] != athlete_id:
+        raise HTTPException(404, "Карточка спортсмена не найдена.")
+    athlete = db.execute(
+        """SELECT a.*, EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active
+           FROM athletes AS a WHERE a.id = ?""", (athlete_id,),
+    ).fetchone()
+    if athlete is None:
+        raise HTTPException(404, "Карточка спортсмена не найдена.")
+    return athlete
+
+
+def sign_in(request: Request, db: sqlite3.Connection, account_id: int, notice: str | None = None):
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    previous = request.cookies.get(COOKIE, "")
+    with store.write(db):
+        db.execute("DELETE FROM access_sessions WHERE expires <= ? OR token_hash = ?", (now, digest(previous)))
+        db.execute(
+            "INSERT INTO access_sessions VALUES (?, ?, ?)", (digest(token), account_id, now + SESSION_AGE),
+        )
+    response = redirect("/", notice)
+    response.set_cookie(
+        COOKIE, token, max_age=SESSION_AGE, httponly=True, samesite="strict",
+        secure=request.url.scheme == "https",
+    )
+    return response
+
+
+@app.middleware("http")
+async def browser_protection(request: Request, call_next):
+    token = valid_csrf(request)
+    if not token:
+        nonce = secrets.token_hex(16)
+        request.state.csrf = f"{nonce}.{csrf_signature(nonce)}"
+    else:
+        request.state.csrf = token
+    response = await call_next(request)
+    if not token and not request.url.path.startswith("/static/"):
+        response.set_cookie(
+            CSRF_COOKIE, request.state.csrf, httponly=True, samesite="strict",
+            secure=request.url.scheme == "https",
+        )
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    )
+    if not request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(HTTPException)
+async def page_error(request: Request, exc: HTTPException):
+    if exc.status_code == 401:
+        return redirect("/login")
+    return render(request, "error.html", exc.status_code, message=exc.detail)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_form(request: Request, exc: RequestValidationError):
+    message = next((
+        str(error["ctx"]["error"]) for error in exc.errors() if error["type"] == "value_error"
+    ), "Проверьте обязательные поля и допустимые значения.")
+    return render(request, "error.html", 422, message=message)
+
+
+@app.get("/")
+def home(request: Request, db: DB, account: Account):
+    if account is None:
+        exists = db.execute("SELECT 1 FROM accounts WHERE role = 'coach'").fetchone()
+        return redirect("/login" if exists else "/setup")
+    if account["role"] == "athlete":
+        return redirect(profile_url(account["athlete_id"]), request.query_params.get("notice") if
+                        request.query_params.get("notice") in NOTICES else None)
+    athletes = list(db.execute(
+        """SELECT a.id, a.name, a.sport, a.goal,
+                  EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active,
+                  (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id) AS last_checkin
+           FROM athletes AS a ORDER BY a.name COLLATE NOCASE, a.id""",
+    ))
+    return render(request, "team.html", account=account, athletes=athletes)
+
+
+@app.get("/setup")
+def setup_page(request: Request, db: DB):
+    if db.execute("SELECT 1 FROM accounts WHERE role = 'coach'").fetchone():
+        return redirect("/login")
+    return render(request, "auth.html", mode="setup")
+
+
+@app.post("/setup")
+def setup(request: Request, form: Annotated[SetupForm, Form()], db: DB):
+    hashed = password_hash(form.password)
+    with store.write(db):
+        if db.execute("SELECT 1 FROM accounts WHERE role = 'coach'").fetchone():
+            return redirect("/login")
+        account = db.execute(
+            "INSERT INTO accounts (login, password_hash, name, role) VALUES (?, ?, ?, 'coach')",
+            (form.login, hashed, form.name),
+        ).lastrowid
+    return sign_in(request, db, account)
+
+
+@app.get("/login")
+def login_page(request: Request, account: Account):
+    return redirect("/") if account else render(request, "auth.html", mode="login")
+
+
+@app.post("/login")
+def login(request: Request, form: Annotated[Credentials, Form()], db: DB):
+    account = db.execute("SELECT id, password_hash FROM accounts WHERE login = ?", (form.login,)).fetchone()
+    expected = account["password_hash"] if account else DUMMY_HASH
+    actual = password_hash(form.password, bytes.fromhex(expected.split(":", 1)[0]))
+    if not (hmac.compare_digest(actual, expected) and account):
+        return render(request, "auth.html", 401, mode="login", error="Проверьте логин и пароль.")
+    return sign_in(request, db, account["id"])
+
+
+@app.post("/logout")
+def logout(request: Request, db: DB):
+    with store.write(db):
+        db.execute("DELETE FROM access_sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
+    response = redirect("/login")
+    response.delete_cookie(COOKIE)
+    return response
+
+
+@app.get("/activate")
+def activation_page(request: Request):
+    return render(request, "auth.html", mode="activate")
+
+
+@app.post("/activate")
+def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
+    hashed = password_hash(form.password)
+    try:
+        with store.write(db):
+            athlete = db.execute(
+                "SELECT id, name FROM athletes WHERE invite_hash = ? AND invite_expires > ?",
+                (digest(form.code), int(time.time())),
+            ).fetchone()
+            if athlete is None:
+                return render(request, "auth.html", 400, mode="activate", error="Код истёк или уже использован.")
+            account = db.execute(
+                """INSERT INTO accounts (login, password_hash, name, role, athlete_id)
+                   VALUES (?, ?, ?, 'athlete', ?)""",
+                (form.login, hashed, athlete["name"], athlete["id"]),
+            ).lastrowid
+            db.execute("UPDATE athletes SET invite_hash = NULL, invite_expires = NULL WHERE id = ?", (athlete["id"],))
+    except sqlite3.IntegrityError:
+        return render(request, "auth.html", 409, mode="activate", error="Логин занят. Выберите другой.")
+    return sign_in(request, db, account, "activated")
+
+
+@app.post("/athletes")
+def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
+    require(account, "coach")
+    with store.write(db):
+        athlete_id = db.execute(
+            """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit)
+               VALUES (?, ?, ?, ?, ?)""", (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit),
+        ).lastrowid
+    return redirect(profile_url(athlete_id), "profile")
+
+
+@app.post("/athletes/{athlete_id}/profile")
+def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB, account: Account):
+    require(account, "coach")
+    athlete_for(db, account, athlete_id)
+    with store.write(db):
+        db.execute(
+            "UPDATE athletes SET name = ?, sport = ?, goal = ?, fatigue_limit = ?, sleep_limit = ? WHERE id = ?",
+            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, athlete_id),
+        )
+        db.execute("UPDATE accounts SET name = ? WHERE athlete_id = ?", (form.name, athlete_id))
+    return redirect(profile_url(athlete_id), "profile")
+
+
+@app.post("/athletes/{athlete_id}/invite")
+def invite(request: Request, athlete_id: int, db: DB, account: Account):
+    require(account, "coach")
+    code = secrets.token_urlsafe(18)
+    with store.write(db):
+        athlete = athlete_for(db, account, athlete_id)
+        if athlete["active"]:
+            raise HTTPException(409, "Кабинет этого спортсмена уже активирован.")
+        db.execute(
+            "UPDATE athletes SET invite_hash = ?, invite_expires = ? WHERE id = ?",
+            (digest(code), int(time.time()) + INVITE_AGE, athlete_id),
+        )
+    activation_url = str(request.url.replace(path="/activate", query=""))
+    return render(request, "invite.html", account=account, athlete=athlete, code=code, url=activation_url)
+
+
+@app.get("/athletes/{athlete_id}")
+def athlete_page(
+    request: Request, athlete_id: int, db: DB, account: Account,
+    tab: Literal["overview", "plan", "journal", "analysis"] = "overview",
+):
+    athlete = athlete_for(db, account, athlete_id)
+    coach = account["role"] == "coach"
+    if tab == "analysis" and not coach:
+        raise HTTPException(403, "Раздел анализа доступен тренеру.")
+    today = store.today()
+    context = {"account": account, "athlete": athlete, "coach": coach, "tab": tab, "tabs": TABS,
+               "today": today.isoformat(), "history_start": (today - timedelta(days=30)).isoformat()}
+    if tab == "overview":
+        context["week"] = store.snapshot(db, athlete, today)
+    elif tab == "plan":
+        context["workouts"] = db.execute(
+            """SELECT w.*, EXISTS(SELECT 1 FROM workout_logs WHERE workout_id = w.id) AS logged
+               FROM workouts AS w WHERE w.athlete_id = ? AND w.date >= ? ORDER BY w.date, w.id""",
+            (athlete_id, today.isoformat()),
+        ).fetchall()
+    elif tab == "journal":
+        args = (athlete_id, context["history_start"], today.isoformat())
+        context["journal"] = db.execute(
+            "SELECT * FROM workout_logs WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC",
+            args,
+        ).fetchall()
+        context["checkins"] = db.execute(
+            "SELECT * FROM checkins WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC", args,
+        ).fetchall()
+        context["recent_plan"] = db.execute(
+            "SELECT * FROM workouts WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC", args,
+        ).fetchall()
+    else:
+        latest_hash = store.fingerprint(store.snapshot(db, athlete, today))
+        context["analyses"] = [
+            {**dict(row), "payload": json.loads(row["result"]), "fresh": row["snapshot_hash"] == latest_hash}
+            for row in db.execute(
+                """SELECT id, result, created_at, review, snapshot_hash FROM analyses
+                   WHERE athlete_id = ? ORDER BY id DESC LIMIT 20""", (athlete_id,),
+            )
+        ]
+    return render(request, "athlete.html", **context)
+
+
+def check_workout_date(day: date):
+    today = store.today()
+    if not today <= day <= today + timedelta(days=366):
+        raise HTTPException(422, "Выберите дату от сегодняшнего дня до года вперёд.")
+
+
+@app.post("/athletes/{athlete_id}/workouts")
+def add_workout(athlete_id: int, form: Annotated[WorkoutForm, Form()], db: DB, account: Account):
+    require(account, "coach")
+    athlete_for(db, account, athlete_id)
+    check_workout_date(form.day)
+    with store.write(db):
+        db.execute(
+            """INSERT INTO workouts (date, title, minutes, instructions, recovery_title,
+                                     recovery_minutes, recovery_instructions, athlete_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (*form.fields(), athlete_id),
+        )
+    return redirect(profile_url(athlete_id, "plan"), "plan")
+
+
+@app.post("/athletes/{athlete_id}/workouts/{workout_id}")
+def update_workout(athlete_id: int, workout_id: int, form: Annotated[WorkoutForm, Form()], db: DB, account: Account):
+    require(account, "coach")
+    athlete_for(db, account, athlete_id)
+    check_workout_date(form.day)
+    with store.write(db):
+        updated = db.execute(
+            """UPDATE workouts SET date = ?, title = ?, minutes = ?, instructions = ?, recovery_title = ?,
+                                   recovery_minutes = ?, recovery_instructions = ?
+               WHERE athlete_id = ? AND id = ? AND date >= ?
+                 AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
+            (*form.fields(), athlete_id, workout_id, store.today().isoformat()),
+        ).rowcount
+        if not updated:
+            raise HTTPException(409, "Прошедшую тренировку или занятие с записью в журнале изменить нельзя.")
+    return redirect(profile_url(athlete_id, "plan"), "plan")
+
+
+@app.post("/athletes/{athlete_id}/workouts/{workout_id}/delete")
+def delete_workout(athlete_id: int, workout_id: int, db: DB, account: Account):
+    require(account, "coach")
+    athlete_for(db, account, athlete_id)
+    with store.write(db):
+        deleted = db.execute(
+            """DELETE FROM workouts WHERE athlete_id = ? AND id = ? AND date >= ?
+                 AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
+            (athlete_id, workout_id, store.today().isoformat()),
+        ).rowcount
+        if not deleted:
+            raise HTTPException(409, "Тренировка уже прошла или связана с журналом.")
+    return redirect(profile_url(athlete_id, "plan"), "removed")
+
+
+def check_log_date(day: date):
+    today = store.today()
+    if not today - timedelta(days=30) <= day <= today:
+        raise HTTPException(422, "Можно добавить запись за сегодняшний день или предыдущие 30 дней.")
+
+
+@app.post("/athletes/{athlete_id}/journal")
+def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, account: Account):
+    require(account, "athlete")
+    athlete_for(db, account, athlete_id)
+    check_log_date(form.day)
+    title = form.title
+    with store.write(db):
+        if form.workout_id is not None:
+            workout = db.execute(
+                "SELECT title, date FROM workouts WHERE id = ? AND athlete_id = ?", (form.workout_id, athlete_id),
+            ).fetchone()
+            if workout is None:
+                raise HTTPException(404, "Тренировка не найдена в вашем плане.")
+            if workout["date"] > store.today().isoformat():
+                raise HTTPException(422, "Запись можно добавить после наступления даты тренировки.")
+            title = workout["title"]
+        db.execute(
+            """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT DO UPDATE SET date = excluded.date, status = excluded.status,
+                                         rpe = excluded.rpe, notes = excluded.notes""",
+            (athlete_id, form.workout_id, form.day.isoformat(), title, form.status,
+             None if form.status == "Пропущено" else form.rpe, form.notes),
+        )
+    return redirect(profile_url(athlete_id, "journal"), "journal")
+
+
+@app.post("/athletes/{athlete_id}/checkins")
+def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, account: Account):
+    require(account, "athlete")
+    athlete_for(db, account, athlete_id)
+    check_log_date(form.day)
+    pain = form.pain or ("В опросе отмечена боль." if form.has_pain else "")
+    with store.write(db):
+        db.execute(
+            """INSERT INTO checkins (athlete_id, date, fatigue, sleep_quality, pain) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (athlete_id, date) DO UPDATE SET fatigue = excluded.fatigue,
+                   sleep_quality = excluded.sleep_quality, pain = excluded.pain""",
+            (athlete_id, form.day.isoformat(), form.fatigue, form.sleep_quality, pain),
+        )
+    return redirect(profile_url(athlete_id, "journal"), "checkin")
+
+
+@app.post("/athletes/{athlete_id}/analysis")
+async def run_analysis(athlete_id: int, db: DB, account: Account):
+    require(account, "coach")
+    athlete = athlete_for(db, account, athlete_id)
+    end = store.today()
+    week = store.snapshot(db, athlete, end)
+    snapshot_hash = store.fingerprint(week)
+    try:
+        result = await analyze_snapshot(week, choose_option)
+    except ModelUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    with store.write(db):
+        current = store.snapshot(db, athlete_for(db, account, athlete_id), store.today())
+        if store.fingerprint(current) != snapshot_hash:
+            raise HTTPException(409, "Данные обновились во время анализа. Запустите его ещё раз.")
+        latest = db.execute(
+            "SELECT snapshot_hash, result, review FROM analyses WHERE athlete_id = ? ORDER BY id DESC LIMIT 1",
+            (athlete_id,),
+        ).fetchone()
+        payload = json.dumps(result, ensure_ascii=False)
+        if not latest or (latest["snapshot_hash"], latest["result"], latest["review"]) != (
+            snapshot_hash, payload, "pending",
+        ):
+            db.execute(
+                "INSERT INTO analyses (athlete_id, snapshot_hash, result, created_at) VALUES (?, ?, ?, ?)",
+                (athlete_id, snapshot_hash, payload, int(time.time())),
+            )
+    return redirect(profile_url(athlete_id, "analysis"), "analysis")
+
+
+@app.post("/athletes/{athlete_id}/analyses/{analysis_id}/review")
+def review_analysis(
+    athlete_id: int, analysis_id: int, db: DB, account: Account,
+    review: Annotated[Literal["approved", "declined", "acknowledged"], Form()],
+):
+    require(account, "coach")
+    with store.write(db):
+        athlete = athlete_for(db, account, athlete_id)
+        analysis = db.execute(
+            "SELECT snapshot_hash, result, review FROM analyses WHERE id = ? AND athlete_id = ?",
+            (analysis_id, athlete_id),
+        ).fetchone()
+        if analysis is None:
+            raise HTTPException(404, "Анализ не найден.")
+        if analysis["review"] != "pending":
+            return redirect(profile_url(athlete_id, "analysis"), analysis["review"])
+        result = json.loads(analysis["result"])
+        if review == "approved":
+            if result["status"] != "draft_ready":
+                raise HTTPException(409, "Сначала проверьте причину передачи и обновите данные.")
+            end = store.today()
+            current = store.snapshot(db, athlete, end)
+            if store.fingerprint(current) != analysis["snapshot_hash"]:
+                raise HTTPException(409, "Данные или план изменились. Запустите новый анализ перед утверждением.")
+            for adjustment in result["draft_adjustments"]:
+                updated = db.execute(
+                    """UPDATE workouts SET title = recovery_title, minutes = recovery_minutes,
+                       instructions = recovery_instructions, recovery_title = '', recovery_minutes = NULL,
+                       recovery_instructions = '' WHERE id = ? AND athlete_id = ? AND recovery_title <> ''
+                       AND date > ? AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
+                    (adjustment["session_id"], athlete_id, end.isoformat()),
+                ).rowcount
+                if updated != 1:
+                    raise HTTPException(409, "Тренировка изменилась. Запустите новый анализ.")
+        db.execute(
+            "UPDATE analyses SET review = ?, reviewed_at = ? WHERE id = ?",
+            (review, int(time.time()), analysis_id),
+        )
+    return redirect(profile_url(athlete_id, "analysis"), review)
