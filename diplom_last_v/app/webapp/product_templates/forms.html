@@ -4,9 +4,9 @@
 <label>Цель<textarea name="goal" rows="2" required maxlength="220" placeholder="Например, подготовиться к забегу на 10 км">{{ athlete.goal if athlete else '' }}</textarea></label>
 {% endmacro %}
 
-{% macro workout_fields(today, workout=none) %}
+{% macro workout_fields(today, workout=none, planned_day=none) %}
 <div class="field-pair">
-  <label>Дата<input type="date" name="day" required min="{{ today }}" value="{{ workout.date if workout else today }}"></label>
+  <label>Дата<input type="date" name="day" required min="{{ today }}" value="{{ workout.date if workout else (planned_day or today) }}"></label>
   <label>Длительность, мин<input type="number" name="minutes" min="1" max="600" required value="{{ workout.minutes if workout else '30' }}"></label>
 </div>
 <label>Название<input name="title" maxlength="100" required value="{{ workout.title if workout else '' }}" placeholder="Например, лёгкий бег"></label>

@@ -1,9 +1,11 @@
 """Автономный веб-кабинет тренера и спортсменов."""
 
 from contextlib import asynccontextmanager
+import csv
 from datetime import date, datetime, timedelta
 import hashlib
 import hmac
+import io
 import json
 from pathlib import Path
 import secrets
@@ -11,9 +13,9 @@ import sqlite3
 import time
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
@@ -30,7 +32,8 @@ SESSION_AGE = 7 * 24 * 60 * 60
 INVITE_AGE = 24 * 60 * 60
 MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
           "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
-TABS = {"overview": "Обзор", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
+TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
+WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 NOTICES = {
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
@@ -78,7 +81,6 @@ app = FastAPI(
     dependencies=[Depends(check_csrf)],
 )
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
-app.mount("/static/shared", StaticFiles(directory=HERE / "static" / "demo"), name="shared")
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 
@@ -317,13 +319,19 @@ def home(request: Request, db: DB, account: Account):
     if account["role"] == "athlete":
         return redirect(profile_url(account["athlete_id"]), request.query_params.get("notice") if
                         request.query_params.get("notice") in NOTICES else None)
-    athletes = list(db.execute(
+    today = store.today()
+    teammates = db.execute(
         """SELECT a.id, a.name, a.sport, a.goal,
                   EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active,
-                  (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id) AS last_checkin
-           FROM athletes AS a ORDER BY a.name COLLATE NOCASE, a.id""",
-    ))
-    return render(request, "team.html", account=account, athletes=athletes)
+                  c.date AS last_checkin,
+                  c.date >= ? AND (c.pain <> '' OR c.fatigue >= a.fatigue_limit
+                                   OR c.sleep_quality <= a.sleep_limit) AS needs_attention
+           FROM athletes AS a LEFT JOIN checkins AS c ON c.athlete_id = a.id
+                AND c.date = (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id)
+           ORDER BY needs_attention DESC, a.name COLLATE NOCASE, a.id""",
+        ((today - timedelta(days=6)).isoformat(),),
+    ).fetchall()
+    return render(request, "team.html", account=account, athletes=teammates, today=today.isoformat())
 
 
 @app.get("/setup")
@@ -440,7 +448,10 @@ def invite(request: Request, athlete_id: int, db: DB, account: Account):
 @app.get("/athletes/{athlete_id}")
 def athlete_page(
     request: Request, athlete_id: int, db: DB, account: Account,
-    tab: Literal["overview", "plan", "journal", "analysis"] = "overview",
+    tab: Literal["overview", "calendar", "plan", "journal", "analysis"] = "overview",
+    week: Annotated[int, Query(ge=-52, le=52)] = 0,
+    day: date | None = None,
+    planned: int | None = None,
 ):
     athlete = athlete_for(db, account, athlete_id)
     coach = account["role"] == "coach"
@@ -451,7 +462,22 @@ def athlete_page(
                "today": today.isoformat(), "history_start": (today - timedelta(days=30)).isoformat()}
     if tab == "overview":
         context["week"] = store.snapshot(db, athlete, today)
+        monday = today - timedelta(days=today.weekday())
+        scheduled = store.training_week(db, athlete_id, monday)
+        workouts = [item for entry in scheduled for item in entry["workouts"]]
+        context.update(
+            progress=sum(item["status"] == "Выполнено" for item in workouts),
+            scheduled=len(workouts),
+            upcoming=next((item for item in workouts if item["date"] >= today.isoformat() and not item["status"]), None),
+        )
+    elif tab == "calendar":
+        monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week)
+        context.update(
+            calendar=store.training_week(db, athlete_id, monday), week_offset=week, weekdays=WEEKDAYS,
+            last_plannable=(today + timedelta(days=366)).isoformat(),
+        )
     elif tab == "plan":
+        context["plan_day"] = (day if day and today <= day <= today + timedelta(days=366) else today).isoformat()
         context["workouts"] = db.execute(
             """SELECT w.*, EXISTS(SELECT 1 FROM workout_logs WHERE workout_id = w.id) AS logged
                FROM workouts AS w WHERE w.athlete_id = ? AND w.date >= ? ORDER BY w.date, w.id""",
@@ -459,16 +485,11 @@ def athlete_page(
         ).fetchall()
     elif tab == "journal":
         args = (athlete_id, context["history_start"], today.isoformat())
-        context["journal"] = db.execute(
-            "SELECT * FROM workout_logs WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC",
-            args,
-        ).fetchall()
-        context["checkins"] = db.execute(
-            "SELECT * FROM checkins WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC", args,
-        ).fetchall()
+        context["journal"], context["checkins"] = store.journal_entries(db, athlete_id, today)
         context["recent_plan"] = db.execute(
             "SELECT * FROM workouts WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC", args,
         ).fetchall()
+        context["selected_workout"] = next((item for item in context["recent_plan"] if item["id"] == planned), None)
     else:
         latest_hash = store.fingerprint(store.snapshot(db, athlete, today))
         context["analyses"] = [
@@ -479,6 +500,35 @@ def athlete_page(
             )
         ]
     return render(request, "athlete.html", **context)
+
+
+def csv_text(value: str) -> str:
+    # Text starting with formula markers should stay text in spreadsheets.
+    markers = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+    if value.lstrip().startswith(markers) or value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
+@app.get("/athletes/{athlete_id}/journal.csv")
+def export_journal(athlete_id: int, db: DB, account: Account):
+    athlete_for(db, account, athlete_id)
+    journal, checkins = store.journal_entries(db, athlete_id, store.today())
+    content = io.StringIO(newline="")
+    writer = csv.writer(content, delimiter=";")
+    writer.writerow(("Дата", "Тип", "Название", "Выполнение", "RPE", "Усталость", "Качество сна", "Заметки", "Боль"))
+    records = [
+        (item["date"], "Тренировка", csv_text(item["title"]), item["status"], item["rpe"], "", "", csv_text(item["notes"]), "")
+        for item in journal
+    ] + [
+        (item["date"], "Самочувствие", "", "", "", item["fatigue"], item["sleep_quality"], "", csv_text(item["pain"]))
+        for item in checkins
+    ]
+    writer.writerows(sorted(records, key=lambda row: row[0], reverse=True))
+    return Response(
+        content.getvalue().encode("utf-8-sig"), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="ai-coach-journal-{athlete_id}.csv"'},
+    )
 
 
 def check_workout_date(day: date):

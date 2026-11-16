@@ -1,33 +1,51 @@
 {% extends "layout.html" %}
 {% from "forms.html" import profile_fields %}
-{% block title %}Спортсмены · AI Coach{% endblock %}
+{% block title %}Команда · AI Coach{% endblock %}
 {% block content %}
-<section class="page-heading">
-  <div><h1>Спортсмены</h1><p>Откройте карточку, чтобы посмотреть план, журнал и результаты анализа.</p></div>
-  <div class="overview-count"><strong>{{ athletes|length }}</strong><span>В команде</span></div>
+<section class="team-hero">
+  <div class="hero-content">
+    <p class="hero-label"><span aria-hidden="true"></span> Кабинет тренера</p>
+    <h1>Спортсмены</h1>
+    <p>Планы, самочувствие и прогресс команды.</p>
+    <a class="button primary" href="#add-athlete"><span aria-hidden="true">＋</span> Добавить спортсмена</a>
+  </div>
 </section>
-<div class="work-grid">
-  <section class="panel">
-    <div class="section-head"><h2>Команда</h2></div>
+<div class="stat-grid team-stats" aria-label="Состояние команды">
+  <div class="stat"><span class="stat-symbol" aria-hidden="true">◫</span><span>В команде</span><strong>{{ athletes|length }}</strong></div>
+  <div class="stat"><span class="stat-symbol green" aria-hidden="true">✓</span><span>Опросов сегодня</span><strong>{{ athletes|selectattr('last_checkin', 'equalto', today)|list|length }}</strong></div>
+  <div class="stat"><span class="stat-symbol amber" aria-hidden="true">!</span><span>Требуют внимания</span><strong>{{ athletes|selectattr('needs_attention')|list|length }}</strong></div>
+</div>
+<div class="work-grid team-grid">
+  <section class="panel" aria-labelledby="team-heading">
+    <div class="section-head"><h2 id="team-heading">Команда</h2></div>
     {% if athletes %}
+    <div class="team-filters" data-roster-filter hidden>
+      <label class="search-field"><span class="visually-hidden">Поиск спортсменов</span><input type="search" placeholder="Поиск по имени или виду спорта" data-roster-search></label>
+      <label class="filter-toggle"><input type="checkbox" data-roster-attention> Требуют внимания</label>
+    </div>
     <ul class="people-list">
       {% for athlete in athletes %}
-      <li>
+      <li data-roster-member data-search="{{ athlete.name }} {{ athlete.sport }}" data-attention="{{ 1 if athlete.needs_attention else 0 }}">
         <a class="person" href="/athletes/{{ athlete.id }}">
-          <span class="person-avatar" aria-hidden="true">{{ athlete.name[0]|upper }}</span>
+          <span class="person-avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span>
           <span class="person-main"><strong>{{ athlete.name }}</strong><span>{{ athlete.sport }} · {{ athlete.goal }}</span></span>
           <span class="person-meta">
-            <span class="badge {{ 'positive' if athlete.active else 'neutral' }}">{{ 'Кабинет активен' if athlete.active else 'Ожидает активации' }}</span>
-            <span>{{ 'Самочувствие ' ~ (athlete.last_checkin|day) if athlete.last_checkin else 'Первого опроса пока нет' }}</span>
+            {% if athlete.needs_attention %}
+              <span class="badge warning">Проверить самочувствие</span>
+            {% else %}
+              <span class="badge {{ 'positive' if athlete.active else 'neutral' }}">{{ 'Кабинет активен' if athlete.active else 'Ожидает активации' }}</span>
+            {% endif %}
+            <span>{{ 'Опрос от ' ~ (athlete.last_checkin|day) if athlete.last_checkin else 'Опросов пока нет' }}</span>
           </span>
-          <span class="arrow" aria-hidden="true">›</span>
+          <span class="arrow" aria-hidden="true">↗</span>
         </a>
       </li>
       {% endfor %}
     </ul>
+    <p class="empty-state" data-roster-empty role="status" hidden>Спортсменов с такими условиями поиска нет.</p>
     {% else %}<p class="empty-state">Добавьте первого спортсмена, чтобы составить план и выдать приглашение в его кабинет.</p>{% endif %}
   </section>
-  <section class="panel form-panel">
+  <section id="add-athlete" class="panel form-panel">
     <h2>Добавить спортсмена</h2>
     <form class="stack" method="post" action="/athletes">
       <input type="hidden" name="csrf" value="{{ csrf }}">

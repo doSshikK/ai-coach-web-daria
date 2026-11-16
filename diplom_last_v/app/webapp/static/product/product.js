@@ -50,3 +50,28 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
   workout?.addEventListener("change", updateFields);
   updateFields();
 }
+
+const rosterFilter = document.querySelector("[data-roster-filter]");
+if (rosterFilter) {
+  const search = rosterFilter.querySelector("[data-roster-search]");
+  const attention = rosterFilter.querySelector("[data-roster-attention]");
+  const members = document.querySelectorAll("[data-roster-member]");
+  const empty = document.querySelector("[data-roster-empty]");
+
+  function filterRoster() {
+    const query = search.value.trim().toLocaleLowerCase("ru");
+    let matches = 0;
+    for (const member of members) {
+      const textMatches = member.dataset.search.toLocaleLowerCase("ru").includes(query);
+      const signalMatches = !attention.checked || member.dataset.attention === "1";
+      member.hidden = !(textMatches && signalMatches);
+      if (!member.hidden) matches++;
+    }
+    empty.hidden = matches !== 0;
+  }
+
+  rosterFilter.hidden = false;
+  filterRoster();
+  search.addEventListener("input", filterRoster);
+  attention.addEventListener("change", filterRoster);
+}

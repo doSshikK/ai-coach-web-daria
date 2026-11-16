@@ -1,4 +1,6 @@
+import csv
 from datetime import timedelta
+import io
 import re
 from unittest.mock import AsyncMock
 
@@ -114,3 +116,40 @@ def test_access_boundaries_and_safety_handoff(signed_in, monkeypatch):
     assert coach.get(profile, follow_redirects=False).status_code == 303
     login = coach.post("/login", data={"login": "coach-test", "password": "test-coach-passphrase"})
     assert "Тестовый спортсмен" in login.text
+
+
+def test_calendar_prefills_log_and_counts_completed_workouts(signed_in):
+    coach, athlete, profile, today = signed_in
+    coach.post(f"{profile}/workouts", data={
+        "day": today.isoformat(), "title": "Занятие на сегодня", "minutes": 25,
+    })
+    calendar = athlete.get(f"{profile}?tab=calendar")
+    assert "Занятие на сегодня" in calendar.text
+    assert f'datetime="{today}" aria-current="date"' in calendar.text
+    assert "planned=2#log-workout" in calendar.text
+    journal_form = athlete.get(f"{profile}?tab=journal&planned=2")
+    assert re.search(r'<option value="2"\s+selected>', journal_form.text)
+    recorded = athlete.post(f"{profile}/journal", data={
+        "day": today.isoformat(), "workout_id": 2, "status": "Выполнено", "rpe": 4,
+    })
+    assert recorded.status_code == 200
+    assert 'aria-labelledby="progress-heading"' in athlete.get(profile).text
+    assert 'value="1" aria-labelledby="progress-heading"' in athlete.get(profile).text
+    assert "planned=2#log-workout" not in athlete.get(f"{profile}?tab=calendar").text
+    assert "Занятие на сегодня" not in athlete.get(f"{profile}?tab=calendar&week=1").text
+
+
+def test_journal_csv_scopes_rows_and_keeps_spreadsheet_text(signed_in):
+    coach, athlete, profile, today = signed_in
+    athlete.post(f"{profile}/journal", data={
+        "day": today.isoformat(), "title": "Силовая", "status": "Выполнено",
+        "rpe": 7, "notes": "=1+1\nМногословная заметка",
+    })
+    coach.post("/athletes", data={"name": "Другой", "sport": "Ходьба", "goal": "Форма"})
+    assert athlete.get("/athletes/2/journal.csv").status_code == 404
+    download = athlete.get(f"{profile}/journal.csv")
+    assert download.status_code == 200
+    assert download.headers["content-disposition"] == 'attachment; filename="ai-coach-journal-1.csv"'
+    rows = list(csv.DictReader(io.StringIO(download.content.decode("utf-8-sig")), delimiter=";"))
+    assert any(row["Заметки"] == "'=1+1\nМногословная заметка" for row in rows)
+    assert any(row["Тип"] == "Самочувствие" and row["Усталость"] == "5" for row in rows)

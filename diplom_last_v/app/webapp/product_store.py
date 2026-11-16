@@ -136,6 +136,33 @@ def today() -> date:
     return datetime.now(timezone()).date()
 
 
+def training_week(db: sqlite3.Connection, athlete_id: int, monday: date) -> list[dict]:
+    days = {
+        (monday + timedelta(days=index)).isoformat(): [] for index in range(7)
+    }
+    workouts = db.execute(
+        """SELECT w.id, w.date, w.title, w.minutes, l.status
+           FROM workouts AS w LEFT JOIN workout_logs AS l ON l.workout_id = w.id
+           WHERE w.athlete_id = ? AND w.date BETWEEN ? AND ? ORDER BY w.date, w.id""",
+        (athlete_id, monday.isoformat(), (monday + timedelta(days=6)).isoformat()),
+    )
+    for workout in workouts:
+        days[workout["date"]].append(workout)
+    return [{"date": day, "workouts": entries} for day, entries in days.items()]
+
+
+def journal_entries(db: sqlite3.Connection, athlete_id: int, end: date) -> tuple[list, list]:
+    dates = (athlete_id, (end - timedelta(days=30)).isoformat(), end.isoformat())
+    journal = db.execute(
+        "SELECT * FROM workout_logs WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC",
+        dates,
+    ).fetchall()
+    checkins = db.execute(
+        "SELECT * FROM checkins WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC", dates,
+    ).fetchall()
+    return journal, checkins
+
+
 def snapshot(db: sqlite3.Connection, athlete: sqlite3.Row, end: date) -> dict:
     start = end - timedelta(days=6)
     args = (athlete["id"], start.isoformat(), end.isoformat())
