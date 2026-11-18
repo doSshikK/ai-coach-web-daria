@@ -35,6 +35,7 @@ MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
 TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 NOTICES = {
+    "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
     "plan": "План обновлён.",
@@ -118,7 +119,11 @@ class Credentials(BaseModel):
     password: str = Field(min_length=10, max_length=128)
 
 
-class SetupForm(Credentials):
+class LoginForm(Credentials):
+    role: Literal["coach", "athlete"] | None = None
+
+
+class RegistrationForm(Credentials):
     name: Name
 
 
@@ -249,7 +254,7 @@ def athlete_for(db: sqlite3.Connection, account: sqlite3.Row | None, athlete_id:
         """SELECT a.*, EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active
            FROM athletes AS a WHERE a.id = ?""", (athlete_id,),
     ).fetchone()
-    if athlete is None:
+    if athlete is None or (identity["role"] == "coach" and athlete["coach_account_id"] != identity["id"]):
         raise HTTPException(404, "Карточка спортсмена не найдена.")
     return athlete
 
@@ -314,8 +319,7 @@ async def invalid_form(request: Request, exc: RequestValidationError):
 @app.get("/")
 def home(request: Request, db: DB, account: Account):
     if account is None:
-        exists = db.execute("SELECT 1 FROM accounts WHERE role = 'coach'").fetchone()
-        return redirect("/login" if exists else "/setup")
+        return redirect("/login")
     if account["role"] == "athlete":
         return redirect(profile_url(account["athlete_id"]), request.query_params.get("notice") if
                         request.query_params.get("notice") in NOTICES else None)
@@ -328,44 +332,57 @@ def home(request: Request, db: DB, account: Account):
                                    OR c.sleep_quality <= a.sleep_limit) AS needs_attention
            FROM athletes AS a LEFT JOIN checkins AS c ON c.athlete_id = a.id
                 AND c.date = (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id)
+           WHERE a.coach_account_id = ?
            ORDER BY needs_attention DESC, a.name COLLATE NOCASE, a.id""",
-        ((today - timedelta(days=6)).isoformat(),),
+        ((today - timedelta(days=6)).isoformat(), account["id"]),
     ).fetchall()
     return render(request, "team.html", account=account, athletes=teammates, today=today.isoformat())
 
 
 @app.get("/setup")
-def setup_page(request: Request, db: DB):
-    if db.execute("SELECT 1 FROM accounts WHERE role = 'coach'").fetchone():
-        return redirect("/login")
-    return render(request, "auth.html", mode="setup")
+def setup_page():
+    return redirect("/register")
+
+
+@app.get("/register")
+def registration_page(request: Request, account: Account):
+    return redirect("/") if account else render(request, "auth.html", mode="register", role="coach")
 
 
 @app.post("/setup")
-def setup(request: Request, form: Annotated[SetupForm, Form()], db: DB):
+@app.post("/register")
+def register(request: Request, form: Annotated[RegistrationForm, Form()], db: DB):
     hashed = password_hash(form.password)
-    with store.write(db):
-        if db.execute("SELECT 1 FROM accounts WHERE role = 'coach'").fetchone():
-            return redirect("/login")
-        account = db.execute(
-            "INSERT INTO accounts (login, password_hash, name, role) VALUES (?, ?, ?, 'coach')",
-            (form.login, hashed, form.name),
-        ).lastrowid
-    return sign_in(request, db, account)
+    try:
+        with store.write(db):
+            account = db.execute(
+                "INSERT INTO accounts (login, password_hash, name, role) VALUES (?, ?, ?, 'coach')",
+                (form.login, hashed, form.name),
+            ).lastrowid
+    except sqlite3.IntegrityError:
+        return render(
+            request, "auth.html", 409, mode="register", role="coach",
+            error="Этот логин уже занят. Выберите другой или войдите в свой аккаунт.",
+            values={"login": form.login, "name": form.name},
+        )
+    return sign_in(request, db, account, "registered")
 
 
 @app.get("/login")
-def login_page(request: Request, account: Account):
-    return redirect("/") if account else render(request, "auth.html", mode="login")
+def login_page(request: Request, account: Account, role: Literal["coach", "athlete"] = "coach"):
+    return redirect("/") if account else render(request, "auth.html", mode="login", role=role)
 
 
 @app.post("/login")
-def login(request: Request, form: Annotated[Credentials, Form()], db: DB):
-    account = db.execute("SELECT id, password_hash FROM accounts WHERE login = ?", (form.login,)).fetchone()
+def login(request: Request, form: Annotated[LoginForm, Form()], db: DB):
+    account = db.execute("SELECT id, password_hash, role FROM accounts WHERE login = ?", (form.login,)).fetchone()
     expected = account["password_hash"] if account else DUMMY_HASH
     actual = password_hash(form.password, bytes.fromhex(expected.split(":", 1)[0]))
-    if not (hmac.compare_digest(actual, expected) and account):
-        return render(request, "auth.html", 401, mode="login", error="Проверьте логин и пароль.")
+    if not (hmac.compare_digest(actual, expected) and account and (form.role is None or account["role"] == form.role)):
+        return render(
+            request, "auth.html", 401, mode="login", role=form.role or "coach",
+            error="Проверьте логин, пароль и выбранную роль.", values={"login": form.login},
+        )
     return sign_in(request, db, account["id"])
 
 
@@ -380,7 +397,7 @@ def logout(request: Request, db: DB):
 
 @app.get("/activate")
 def activation_page(request: Request):
-    return render(request, "auth.html", mode="activate")
+    return render(request, "auth.html", mode="activate", role="athlete")
 
 
 @app.post("/activate")
@@ -393,7 +410,11 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
                 (digest(form.code), int(time.time())),
             ).fetchone()
             if athlete is None:
-                return render(request, "auth.html", 400, mode="activate", error="Код истёк или уже использован.")
+                return render(
+                    request, "auth.html", 400, mode="activate", role="athlete",
+                    error="Код недействителен, истёк или уже использован. Попросите тренера выдать новый.",
+                    values={"login": form.login},
+                )
             account = db.execute(
                 """INSERT INTO accounts (login, password_hash, name, role, athlete_id)
                    VALUES (?, ?, ?, 'athlete', ?)""",
@@ -401,17 +422,21 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
             ).lastrowid
             db.execute("UPDATE athletes SET invite_hash = NULL, invite_expires = NULL WHERE id = ?", (athlete["id"],))
     except sqlite3.IntegrityError:
-        return render(request, "auth.html", 409, mode="activate", error="Логин занят. Выберите другой.")
+        return render(
+            request, "auth.html", 409, mode="activate", role="athlete",
+            error="Логин занят. Выберите другой.", values={"login": form.login},
+        )
     return sign_in(request, db, account, "activated")
 
 
 @app.post("/athletes")
 def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
-    require(account, "coach")
+    coach = require(account, "coach")
     with store.write(db):
         athlete_id = db.execute(
-            """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit)
-               VALUES (?, ?, ?, ?, ?)""", (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit),
+            """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit, coach_account_id)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, coach["id"]),
         ).lastrowid
     return redirect(profile_url(athlete_id), "profile")
 

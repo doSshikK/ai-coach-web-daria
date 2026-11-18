@@ -27,8 +27,8 @@ def signed_in(tmp_path, monkeypatch):
         BrowserClient(product.app, base_url="http://localhost") as coach,
         BrowserClient(product.app, base_url="http://localhost") as athlete,
     ):
-        assert coach.get("/").url.path == "/setup"
-        setup = coach.post("/setup", data={
+        assert coach.get("/").url.path == "/login"
+        setup = coach.post("/register", data={
             "name": "Тестовый тренер", "login": "coach-test", "password": "test-coach-passphrase",
         })
         assert setup.status_code == 200 and "Спортсмены" in setup.text
@@ -153,3 +153,76 @@ def test_journal_csv_scopes_rows_and_keeps_spreadsheet_text(signed_in):
     rows = list(csv.DictReader(io.StringIO(download.content.decode("utf-8-sig")), delimiter=";"))
     assert any(row["Заметки"] == "'=1+1\nМногословная заметка" for row in rows)
     assert any(row["Тип"] == "Самочувствие" and row["Усталость"] == "5" for row in rows)
+
+
+def test_new_coaches_register_and_only_access_their_own_team(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    model = AsyncMock()
+    monkeypatch.setattr(product, "choose_option", model)
+    with BrowserClient(product.app, base_url="http://localhost") as other:
+        duplicate = other.post("/register", data={
+            "name": "Другой тренер", "login": "COACH-TEST", "password": "another-coach-passphrase",
+        })
+        assert duplicate.status_code == 409 and "логин уже занят" in duplicate.text
+        assert not other.cookies.get(product.COOKIE)
+        registration = other.post("/register", data={
+            "name": "Другой тренер", "login": "another-coach", "password": "another-coach-passphrase",
+        })
+        assert registration.status_code == 200 and "Кабинет тренера создан" in registration.text
+        assert "Тестовый спортсмен" not in registration.text
+
+        for tab in ("overview", "calendar", "plan", "journal", "analysis"):
+            assert other.get(f"{profile}?tab={tab}").status_code == 404
+        assert other.get(f"{profile}/journal.csv").status_code == 404
+        for route, data in (
+            ("/profile", {"name": "Изменён", "sport": "Бег", "goal": "Другая цель"}),
+            ("/invite", {}),
+            ("/workouts", {"day": today.isoformat(), "title": "Чужая правка", "minutes": 30}),
+            ("/workouts/1", {"day": today.isoformat(), "title": "Чужая правка", "minutes": 30}),
+            ("/workouts/1/delete", {}),
+            ("/analysis", {}),
+            ("/analyses/1/review", {"review": "approved"}),
+        ):
+            assert other.post(profile + route, data=data).status_code == 404, route
+        model.assert_not_awaited()
+        own = other.post("/athletes", data={"name": "Своя команда", "sport": "Плавание", "goal": "Техника"})
+        assert own.status_code == 200 and "Своя команда" in own.text
+        assert coach.get(own.url.path).status_code == 404
+        assert athlete.get(own.url.path).status_code == 404
+        assert "Своя команда" not in coach.get("/").text
+        assert "Тестовый спортсмен" in coach.get(profile).text
+
+
+def test_role_selection_and_invite_retry(signed_in):
+    coach, athlete, profile, today = signed_in
+    athlete.post("/logout")
+    coach_login = athlete.get("/login?role=coach")
+    assert 'aria-label="Выбор роли"' in coach_login.text
+    assert "Зарегистрироваться тренером" in coach_login.text
+    athlete_login = athlete.get("/login?role=athlete")
+    assert "Активировать по коду тренера" in athlete_login.text
+    wrong_role = athlete.post("/login", data={
+        "role": "coach", "login": "athlete-test", "password": "test-athlete-passphrase",
+    })
+    assert wrong_role.status_code == 401 and 'name="role" value="coach"' in wrong_role.text
+    assert not athlete.cookies.get(product.COOKIE)
+    correct = athlete.post("/login", data={
+        "role": "athlete", "login": "athlete-test", "password": "test-athlete-passphrase",
+    })
+    assert correct.status_code == 200 and "Кабинет спортсмена" in correct.text
+
+    created = coach.post("/athletes", data={"name": "Новый спортсмен", "sport": "Бег", "goal": "Форма"})
+    invitation = coach.post(f"{created.url.path}/invite")
+    code = re.search(r'id="invite-code" readonly value="([^"]+)"', invitation.text).group(1)
+    with BrowserClient(product.app, base_url="http://localhost") as newcomer:
+        taken = newcomer.post("/activate", data={
+            "code": code, "login": "coach-test", "password": "new-athlete-passphrase",
+        })
+        assert taken.status_code == 409
+        assert 'aria-label="Аккаунт спортсмена"' in taken.text
+        accepted = newcomer.post("/activate", data={
+            "code": code, "login": "new-athlete", "password": "new-athlete-passphrase",
+        })
+        assert accepted.status_code == 200 and "Новый спортсмен" in accepted.text
+        assert accepted.url.path == created.url.path
+        assert newcomer.get(profile).status_code == 404

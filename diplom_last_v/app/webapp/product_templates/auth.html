@@ -1,5 +1,7 @@
 {% extends "layout.html" %}
-{% block title %}{{ {'setup': 'Создать кабинет', 'activate': 'Активация', 'login': 'Вход'}[mode] }} · AI Coach{% endblock %}
+{% set titles = {'register': 'Регистрация тренера', 'activate': 'Регистрация спортсмена', 'login': 'Вход'} %}
+{% set values = values|default({}) %}
+{% block title %}{{ titles[mode] }} · AI Coach{% endblock %}
 {% block main_class %}auth-frame{% endblock %}
 {% block content %}
 <div class="auth-grid">
@@ -8,22 +10,38 @@
     <p>Следите за нагрузкой и самочувствием, чтобы вовремя скорректировать план.</p>
   </section>
   <section class="panel form-panel auth-form">
-    <h2>{{ {'setup': 'Создайте кабинет тренера', 'activate': 'Активируйте кабинет спортсмена', 'login': 'Войти в AI Coach'}[mode] }}</h2>
-    {% if mode == 'setup' %}<p>Задайте имя, логин и пароль для первого входа.</p>{% endif %}
-    {% if mode == 'activate' %}<p>Введите одноразовый код, который выдал тренер.</p>{% endif %}
+    <nav class="auth-roles" aria-label="Выбор роли">
+      <a href="{{ '/register' if mode != 'login' else '/login?role=coach' }}" {% if role == 'coach' %}aria-current="page"{% endif %}>Я тренер</a>
+      <a href="{{ '/activate' if mode != 'login' else '/login?role=athlete' }}" {% if role == 'athlete' %}aria-current="page"{% endif %}>Я спортсмен</a>
+    </nav>
+    <nav class="auth-actions" aria-label="{{ 'Аккаунт тренера' if role == 'coach' else 'Аккаунт спортсмена' }}">
+      <a href="/login?role={{ role }}" {% if mode == 'login' %}aria-current="page"{% endif %}>Вход</a>
+      <a href="{{ '/register' if role == 'coach' else '/activate' }}" {% if mode != 'login' %}aria-current="page"{% endif %}>{{ 'Регистрация' if role == 'coach' else 'По приглашению' }}</a>
+    </nav>
+
+    <h2>{{ titles[mode] if mode != 'login' else ('Войти как тренер' if role == 'coach' else 'Войти как спортсмен') }}</h2>
+    {% if mode == 'register' %}<p>Создайте свой кабинет, добавьте команду и пригласите спортсменов.</p>
+    {% elif mode == 'activate' %}<p>Введите код от тренера и создайте логин и пароль для своего кабинета.</p>
+    {% else %}<p>Используйте логин и пароль своего кабинета.</p>{% endif %}
     {% if error %}<p class="notification" role="alert">{{ error }}</p>{% endif %}
+
     <form method="post" action="/{{ mode }}" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      {% if mode == 'setup' %}<label>Ваше имя<input name="name" autocomplete="name" required maxlength="80" autofocus></label>{% endif %}
+      {% if mode == 'login' %}<input type="hidden" name="role" value="{{ role }}">{% endif %}
+      {% if mode == 'register' %}<label>Ваше имя<input name="name" value="{{ values.get('name', '') }}" autocomplete="name" required maxlength="80" autofocus></label>{% endif %}
       {% if mode == 'activate' %}<label>Код приглашения<input name="code" autocomplete="off" spellcheck="false" required minlength="12" maxlength="80" autofocus></label>{% endif %}
-      <label>Логин<input name="login" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[a-zA-Z0-9_.\-]+" required minlength="3" maxlength="40" {% if mode == 'login' %}autofocus{% endif %}></label>
+      <label>Логин<input name="login" value="{{ values.get('login', '') }}" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[a-zA-Z0-9_.\-]+" required minlength="3" maxlength="40" {% if mode == 'login' %}autofocus{% endif %}></label>
       {% if mode != 'login' %}<small>Латинские буквы, цифры, точка, дефис или подчёркивание.</small>{% endif %}
       <label>Пароль<input type="password" name="password" autocomplete="{{ 'current-password' if mode == 'login' else 'new-password' }}" required minlength="10" maxlength="128"></label>
       {% if mode != 'login' %}<small>Не менее 10 символов.</small>{% endif %}
-      <button class="button primary" type="submit">{{ {'setup': 'Создать кабинет', 'activate': 'Активировать и войти', 'login': 'Войти'}[mode] }}</button>
+      <button class="button primary" type="submit">{{ {'register': 'Создать кабинет тренера', 'activate': 'Активировать и войти', 'login': 'Войти'}[mode] }}</button>
     </form>
-    {% if mode == 'login' %}<a class="text-link" href="/activate">У меня есть приглашение</a>{% endif %}
-    {% if mode == 'activate' %}<a class="text-link" href="/login">У меня уже есть аккаунт</a>{% endif %}
+
+    <p class="auth-footer">
+      {% if mode == 'login' and role == 'coach' %}Впервые здесь? <a href="/register">Зарегистрироваться тренером</a>
+      {% elif mode == 'login' %}Первый вход? <a href="/activate">Активировать по коду тренера</a>
+      {% else %}Уже есть аккаунт? <a href="/login?role={{ role }}">Войти</a>{% endif %}
+    </p>
   </section>
 </div>
 {% endblock %}

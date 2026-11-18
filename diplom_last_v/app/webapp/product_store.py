@@ -16,6 +16,7 @@ DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "web.db"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS athletes (
     id INTEGER PRIMARY KEY,
+    coach_account_id INTEGER REFERENCES accounts(id),
     name TEXT NOT NULL,
     sport TEXT NOT NULL,
     goal TEXT NOT NULL,
@@ -33,7 +34,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     athlete_id INTEGER UNIQUE REFERENCES athletes(id),
     CHECK ((role = 'coach' AND athlete_id IS NULL) OR (role = 'athlete' AND athlete_id IS NOT NULL))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_coach ON accounts(role) WHERE role = 'coach';
 CREATE TABLE IF NOT EXISTS access_sessions (
     token_hash TEXT PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -110,6 +110,17 @@ def initialize() -> None:
     with connection() as db:
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
+        with write(db):
+            columns = {column["name"] for column in db.execute("PRAGMA table_info(athletes)")}
+            if "coach_account_id" not in columns:
+                coaches = db.execute("SELECT id FROM accounts WHERE role = 'coach' ORDER BY id").fetchall()
+                if db.execute("SELECT 1 FROM athletes LIMIT 1").fetchone() and len(coaches) != 1:
+                    raise RuntimeError("Не удалось определить владельца существующей команды.")
+                db.execute("ALTER TABLE athletes ADD COLUMN coach_account_id INTEGER REFERENCES accounts(id)")
+                if coaches:
+                    db.execute("UPDATE athletes SET coach_account_id = ?", (coaches[0]["id"],))
+            db.execute("DROP INDEX IF EXISTS one_coach")
+            db.execute("CREATE INDEX IF NOT EXISTS athletes_by_coach ON athletes(coach_account_id)")
 
 
 @contextmanager
