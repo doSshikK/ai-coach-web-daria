@@ -2,6 +2,16 @@
 <label>Имя спортсмена<input name="name" required maxlength="80" placeholder="Например, Алина Смирнова" value="{{ athlete.name if athlete else '' }}"></label>
 <label>Вид спорта<input name="sport" required maxlength="80" placeholder="Например, бег" value="{{ athlete.sport if athlete else '' }}"></label>
 <label>Цель<textarea name="goal" rows="2" required maxlength="220" placeholder="Например, подготовиться к забегу на 10 км">{{ athlete.goal if athlete else '' }}</textarea></label>
+<details class="optional" {% if athlete %}open{% endif %}>
+  <summary>Данные для ИИ-плана</summary>
+  <label>Опыт, оборудование и ограничения<textarea name="training_context" rows="3" maxlength="1600" placeholder="Например: бегаю полгода, есть стадион, без зала; ограничения — со слов спортсмена">{{ athlete.training_context if athlete else '' }}</textarea></label>
+  <div class="field-pair">
+    <label>Занятий в неделю<input type="number" name="sessions_per_week" min="1" max="7" required value="{{ athlete.sessions_per_week if athlete else 3 }}"></label>
+    <label>До минут за занятие<input type="number" name="session_minutes" min="1" max="600" required value="{{ athlete.session_minutes if athlete else 45 }}"></label>
+  </div>
+  <label>Методика тренера<textarea name="coach_method" rows="4" maxlength="2400" placeholder="Принципы подбора нагрузки, допустимые упражнения, чередование занятий и восстановление">{{ athlete.coach_method if athlete else '' }}</textarea></label>
+  <p class="help">ИИ использует эти сведения вместе с журналом. Укажите методику перед созданием черновика.</p>
+</details>
 {% endmacro %}
 
 {% macro workout_fields(today, workout=none, planned_day=none) %}

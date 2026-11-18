@@ -21,7 +21,8 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.core.weekly import ModelUnavailable, analyze_snapshot, choose_option
+from app.core.weekly import ModelUnavailable
+from app.core.coach_agent import MODEL as COACH_MODEL, build_report
 from app.webapp import product_store as store
 
 HERE = Path(__file__).parent
@@ -84,6 +85,7 @@ app = FastAPI(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
+templates.env.globals["coach_model"] = COACH_MODEL
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
     for filename in ("product.css", "product.js")
@@ -141,6 +143,10 @@ class ProfileForm(BaseModel):
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
     fatigue_limit: Rating = 8
     sleep_limit: Rating = 4
+    training_context: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)] = ""
+    coach_method: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2400)] = ""
+    sessions_per_week: int = Field(default=3, ge=1, le=7)
+    session_minutes: Minutes = 45
 
 
 class WorkoutForm(BaseModel):
@@ -440,9 +446,11 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
     coach = require(account, "coach")
     with store.write(db):
         athlete_id = db.execute(
-            """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit, coach_account_id)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, coach["id"]),
+            """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit, coach_account_id,
+                                    training_context, coach_method, sessions_per_week, session_minutes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, coach["id"],
+             form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes),
         ).lastrowid
     return redirect(profile_url(athlete_id), "profile")
 
@@ -453,8 +461,10 @@ def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB
     athlete_for(db, account, athlete_id)
     with store.write(db):
         db.execute(
-            "UPDATE athletes SET name = ?, sport = ?, goal = ?, fatigue_limit = ?, sleep_limit = ? WHERE id = ?",
-            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, athlete_id),
+            """UPDATE athletes SET name = ?, sport = ?, goal = ?, fatigue_limit = ?, sleep_limit = ?,
+               training_context = ?, coach_method = ?, sessions_per_week = ?, session_minutes = ? WHERE id = ?""",
+            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit,
+             form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes, athlete_id),
         )
         db.execute("UPDATE accounts SET name = ? WHERE athlete_id = ?", (form.name, athlete_id))
     return redirect(profile_url(athlete_id), "profile")
@@ -665,14 +675,17 @@ def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, a
 
 
 @app.post("/athletes/{athlete_id}/analysis")
-async def run_analysis(athlete_id: int, db: DB, account: Account):
+async def run_analysis(
+    athlete_id: int, db: DB, account: Account,
+    mode: Annotated[Literal["analysis", "plan"], Form()] = "analysis",
+):
     require(account, "coach")
     athlete = athlete_for(db, account, athlete_id)
     end = store.today()
     week = store.snapshot(db, athlete, end)
     snapshot_hash = store.fingerprint(week)
     try:
-        result = await analyze_snapshot(week, choose_option)
+        result = await build_report(week, mode)
     except ModelUnavailable as error:
         raise HTTPException(503, str(error)) from error
     with store.write(db):
@@ -718,7 +731,28 @@ def review_analysis(
             current = store.snapshot(db, athlete, end)
             if store.fingerprint(current) != analysis["snapshot_hash"]:
                 raise HTTPException(409, "Данные или план изменились. Запустите новый анализ перед утверждением.")
+            if result.get("draft_sessions"):
+                if current["current_plan"]:
+                    raise HTTPException(409, "В расписании уже есть занятия. Сначала обновите черновик.")
+                for session in result["draft_sessions"]:
+                    db.execute(
+                        """INSERT INTO workouts (athlete_id, date, title, minutes, instructions)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (athlete_id, session["date"], session["title"], session["minutes"], session["instructions"]),
+                    )
             for adjustment in result["draft_adjustments"]:
+                if "title" in adjustment:
+                    updated = db.execute(
+                        """UPDATE workouts SET title = ?, minutes = ?, instructions = ?,
+                           recovery_title = '', recovery_minutes = NULL, recovery_instructions = ''
+                           WHERE id = ? AND athlete_id = ? AND date > ?
+                           AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
+                        (adjustment["title"], adjustment["minutes"], adjustment["instructions"],
+                         adjustment["session_id"], athlete_id, end.isoformat()),
+                    ).rowcount
+                    if updated != 1:
+                        raise HTTPException(409, "Тренировка изменилась. Запустите новый анализ.")
+                    continue
                 updated = db.execute(
                     """UPDATE workouts SET title = recovery_title, minutes = recovery_minutes,
                        instructions = recovery_instructions, recovery_title = '', recovery_minutes = NULL,

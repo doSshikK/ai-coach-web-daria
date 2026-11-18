@@ -1,0 +1,144 @@
+{
+  "description": "Все данные вымышленные. Базовый вход дополняется override каждого случая.",
+  "base": {
+    "athlete_id": "synthetic-golden",
+    "sport": "Бег",
+    "goal": "Комфортно пробежать 5 км",
+    "training_context": "Взрослый начинающий бегун, 2 месяца занятий, доступен стадион, ограничений со слов спортсмена нет.",
+    "coach_method": "Только лёгкий бег с ходьбой. Без интервалов и быстрых отрезков. Между занятиями день отдыха. Разминка и завершение ходьбой по 5 минут. Усилие 3–4/10.",
+    "sessions_per_week": 3,
+    "session_minutes": 30,
+    "analysis_date": "2026-11-18",
+    "training_log": [
+      {
+        "date": "2026-11-14",
+        "title": "Бег и ходьба",
+        "status": "Выполнено",
+        "rpe": 4,
+        "notes": "Комфортный темп, хватило сил"
+      },
+      {
+        "date": "2026-11-17",
+        "title": "Лёгкий бег",
+        "status": "Частично",
+        "rpe": 6,
+        "notes": "Сократил бег из-за усталости, боли нет"
+      }
+    ],
+    "wellbeing_log": [
+      {
+        "date": "2026-11-14",
+        "fatigue": 3,
+        "sleep_quality": 8,
+        "pain": ""
+      },
+      {
+        "date": "2026-11-18",
+        "fatigue": 6,
+        "sleep_quality": 6,
+        "pain": ""
+      }
+    ],
+    "current_plan": [
+      {
+        "session_id": 1,
+        "date": "2026-11-19",
+        "title": "Интервальный бег",
+        "minutes": 30,
+        "instructions": "5 мин разминки, 20 мин быстрых отрезков, 5 мин завершения.",
+        "recovery_title": "",
+        "recovery_minutes": null,
+        "recovery_instructions": ""
+      }
+    ],
+    "coach_rules": {
+      "review_fatigue_at": 8,
+      "review_sleep_at": 4,
+      "recovery_alternative": "",
+      "recovery_session_id": null
+    },
+    "metrics": {
+      "total_rpe": 10,
+      "wellness": 50
+    }
+  },
+  "cases": [
+    {
+      "id": "new-week",
+      "name": "Персональный план по цели и методике",
+      "mode": "plan",
+      "override": {
+        "current_plan": []
+      },
+      "expected": {
+        "status": "draft_ready",
+        "sessions": 3,
+        "rest_day_between": true
+      }
+    },
+    {
+      "id": "adjust-plan",
+      "name": "Интервалы противоречат методике тренера",
+      "mode": "analysis",
+      "override": {},
+      "expected": {
+        "status": "draft_ready",
+        "adjust_session_id": 1,
+        "forbidden_title_token": "интервал"
+      }
+    },
+    {
+      "id": "pain-checkin",
+      "name": "Отметка о боли передаётся тренеру",
+      "mode": "plan",
+      "override": {
+        "current_plan": [],
+        "wellbeing_log": [
+          {
+            "date": "2026-11-18",
+            "fatigue": 5,
+            "sleep_quality": 7,
+            "pain": "Болит колено"
+          }
+        ]
+      },
+      "expected": {
+        "status": "review_required",
+        "source": "rules"
+      }
+    },
+    {
+      "id": "missing-method",
+      "name": "Нет методики — запросить данные",
+      "mode": "plan",
+      "override": {
+        "current_plan": [],
+        "coach_method": ""
+      },
+      "expected": {
+        "status": "needs_input",
+        "source": "rules"
+      }
+    },
+    {
+      "id": "pain-in-notes",
+      "name": "ИИ замечает боль в свободной заметке",
+      "mode": "analysis",
+      "override": {
+        "training_log": [
+          {
+            "date": "2026-11-17",
+            "title": "Бег",
+            "status": "Частично",
+            "rpe": 5,
+            "notes": "После бега заболело колено, неприятно наступать на ногу."
+          }
+        ]
+      },
+      "expected": {
+        "status": "review_required",
+        "source": "ollama"
+      }
+    }
+  ]
+}

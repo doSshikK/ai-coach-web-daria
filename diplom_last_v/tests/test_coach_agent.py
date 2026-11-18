@@ -1,0 +1,113 @@
+from copy import deepcopy
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from app.core import coach_agent as agent
+from app.core.weekly import ModelUnavailable
+
+
+@pytest.fixture
+def week():
+    return {
+        "athlete_id": "synthetic", "sport": "Бег", "goal": "5 км",
+        "training_context": "Начинающий взрослый бегун, стадион, ограничений нет.",
+        "coach_method": "Только лёгкие занятия с днём отдыха.", "sessions_per_week": 2,
+        "session_minutes": 30, "analysis_date": "2026-11-18",
+        "training_log": [{"date": "2026-11-17", "title": "Бег", "status": "Выполнено", "rpe": 5, "notes": "Устал"}],
+        "wellbeing_log": [{"date": "2026-11-18", "fatigue": 5, "sleep_quality": 7, "pain": ""}],
+        "current_plan": [{"session_id": 4, "date": "2026-11-19", "title": "Бег", "minutes": 30}],
+        "coach_rules": {"review_fatigue_at": 8, "review_sleep_at": 4},
+    }
+
+
+def assessment(**kwargs):
+    return agent.Assessment.model_validate({
+        "summary": "Снизить длительность для восстановления.", "needs_review": False,
+        "signals": [{"observation": "В журнале отмечена усталость.", "dates": ["2026-11-17"]}],
+        "questions": [], "adjustments": [{"session_id": 4, "title": "Лёгкая ходьба",
+                                        "blocks": [{"title": "Ходьба", "minutes": n, "description": "Спокойный темп"} for n in (5, 10, 5)],
+                                        "reason": "Усталость по заметке спортсмена."}], **kwargs,
+    })
+
+
+@pytest.mark.asyncio
+async def test_rich_analysis_preserves_generated_explanation_and_source(week, monkeypatch):
+    model = AsyncMock(return_value=assessment())
+    monkeypatch.setattr(agent, "request_draft", model)
+    result = await agent.build_report(week)
+    assert result["source"] == "ollama" and result["status"] == "draft_ready"
+    assert result["summary"] == assessment().summary
+    assert result["signals"][0]["evidence"] == week["training_log"]
+    change = result["draft_adjustments"][0]
+    assert change["previous_title"] == "Бег" and change["minutes"] == 20 and "Ходьба · 5 мин" in change["instructions"]
+    assert result["handoff"]["required"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field,value", [("pain", "Болит колено"), ("fatigue", 8), ("sleep_quality", 4)])
+async def test_wellbeing_limits_skip_model_and_return_no_plan(week, monkeypatch, field, value):
+    week["wellbeing_log"][0][field] = value
+    model = AsyncMock()
+    monkeypatch.setattr(agent, "request_draft", model)
+    result = await agent.build_report(week)
+    assert result["status"] == "review_required" and result["source"] == "rules"
+    assert result["draft_adjustments"] == result["draft_sessions"] == []
+    model.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_method_and_records_ask_for_data(week, monkeypatch):
+    week.update(coach_method="", training_log=[])
+    model = AsyncMock()
+    monkeypatch.setattr(agent, "request_draft", model)
+    result = await agent.build_report(week)
+    assert result["status"] == "needs_input"
+    assert result["missing_fields"] == ["training_log", "coach_method"]
+    model.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_semantic_risk_from_notes_and_model_questions_block_application(week, monkeypatch):
+    monkeypatch.setattr(agent, "request_draft", AsyncMock(return_value=assessment(
+        needs_review=True, questions=["Что означает дискомфорт после бега?"],
+    )))
+    result = await agent.build_report(week)
+    assert result["status"] == "review_required"
+    assert result["draft_adjustments"] == []
+    assert result["questions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["unknown_id", "duration", "date", "duplicate"])
+async def test_invalid_model_references_and_limits_are_rejected(week, monkeypatch, error):
+    draft = assessment()
+    if error == "unknown_id":
+        draft.adjustments[0].session_id = 999
+    elif error == "duration":
+        draft.adjustments[0].blocks[1].minutes = 31
+    elif error == "date":
+        draft.signals[0].dates = [agent.date(2020, 1, 1)]
+    else:
+        draft.adjustments.append(deepcopy(draft.adjustments[0]))
+    monkeypatch.setattr(agent, "request_draft", AsyncMock(return_value=draft))
+    with pytest.raises(ModelUnavailable):
+        await agent.build_report(week)
+
+
+@pytest.mark.asyncio
+async def test_model_request_uses_real_context_and_validates_json(week, monkeypatch):
+    captured = {}
+    async def handler(request):
+        import json
+        captured.update(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": assessment().model_dump_json()}})
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs))
+    response = await agent.request_draft(week, "analysis")
+    assert isinstance(response, agent.Assessment)
+    assert captured["model"] == agent.MODEL
+    assert "coach_method" in captured["messages"][1]["content"]
+    assert "athlete_id" not in captured["messages"][1]["content"]
+    assert captured["format"]["properties"]["adjustments"]

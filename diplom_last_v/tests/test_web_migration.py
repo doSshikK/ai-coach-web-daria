@@ -12,6 +12,7 @@ def test_original_team_sessions_and_invitations_survive_multi_coach_migration(tm
     database = tmp_path / "old-version.db"
     monkeypatch.setenv("AI_COACH_DB", str(database))
     legacy_schema = store.SCHEMA.replace("    coach_account_id INTEGER REFERENCES accounts(id),\n", "")
+    legacy_schema = re.sub(r"^    (training_context|coach_method|sessions_per_week|session_minutes) .+\n", "", legacy_schema, flags=re.M)
     legacy_schema += "CREATE UNIQUE INDEX one_coach ON accounts(role) WHERE role = 'coach';"
     with sqlite3.connect(database) as db:
         db.executescript(legacy_schema)
@@ -68,3 +69,6 @@ def test_original_team_sessions_and_invitations_survive_multi_coach_migration(tm
     with store.connection() as db:
         assert [tuple(row) for row in db.execute("SELECT id, coach_account_id FROM athletes ORDER BY id")] == [(7, 1), (8, 1)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        athlete = db.execute("SELECT * FROM athletes WHERE id = 7").fetchone()
+        assert athlete["coach_method"] == athlete["training_context"] == ""
+        assert athlete["sessions_per_week"] == 3 and athlete["session_minutes"] == 45

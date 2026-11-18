@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS athletes (
     name TEXT NOT NULL,
     sport TEXT NOT NULL,
     goal TEXT NOT NULL,
+    training_context TEXT NOT NULL DEFAULT '',
+    coach_method TEXT NOT NULL DEFAULT '',
+    sessions_per_week INTEGER NOT NULL DEFAULT 3 CHECK (sessions_per_week BETWEEN 1 AND 7),
+    session_minutes INTEGER NOT NULL DEFAULT 45 CHECK (session_minutes BETWEEN 1 AND 600),
     fatigue_limit INTEGER NOT NULL DEFAULT 8 CHECK (fatigue_limit BETWEEN 1 AND 10),
     sleep_limit INTEGER NOT NULL DEFAULT 4 CHECK (sleep_limit BETWEEN 1 AND 10),
     invite_hash TEXT UNIQUE,
@@ -112,6 +116,14 @@ def initialize() -> None:
         db.executescript(SCHEMA)
         with write(db):
             columns = {column["name"] for column in db.execute("PRAGMA table_info(athletes)")}
+            for name, definition in {
+                "training_context": "TEXT NOT NULL DEFAULT ''",
+                "coach_method": "TEXT NOT NULL DEFAULT ''",
+                "sessions_per_week": "INTEGER NOT NULL DEFAULT 3 CHECK (sessions_per_week BETWEEN 1 AND 7)",
+                "session_minutes": "INTEGER NOT NULL DEFAULT 45 CHECK (session_minutes BETWEEN 1 AND 600)",
+            }.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE athletes ADD COLUMN {name} {definition}")
             if "coach_account_id" not in columns:
                 coaches = db.execute("SELECT id FROM accounts WHERE role = 'coach' ORDER BY id").fetchall()
                 if db.execute("SELECT 1 FROM athletes LIMIT 1").fetchone() and len(coaches) != 1:
@@ -201,6 +213,11 @@ def snapshot(db: sqlite3.Connection, athlete: sqlite3.Row, end: date) -> dict:
     return {
         "athlete_id": f"athlete-{athlete['id']}",
         "goal": athlete["goal"],
+        "sport": athlete["sport"],
+        "training_context": athlete["training_context"],
+        "coach_method": athlete["coach_method"],
+        "sessions_per_week": athlete["sessions_per_week"],
+        "session_minutes": athlete["session_minutes"],
         "analysis_date": end.isoformat(),
         "training_log": journal,
         "wellbeing_log": checkins,

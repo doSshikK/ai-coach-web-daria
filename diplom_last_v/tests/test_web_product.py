@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 import pytest
 
-from app.core.weekly import ModelDecision
+from app.core import coach_agent
+from app.core.coach_agent import Assessment, Observation, Adjustment, Session, WeekPlan, Block
 from app.webapp import product
 from app.webapp import product_store as store
 
@@ -52,6 +53,8 @@ def signed_in(tmp_path, monkeypatch):
         assert "HttpOnly" in setup.history[0].headers["set-cookie"]
         created = coach.post("/athletes", data={
             "name": "Тестовый спортсмен", "sport": "Бег", "goal": "Подготовка к 10 км",
+            "training_context": "Взрослый бегун, полгода тренировок, ограничений нет.",
+            "coach_method": "Чередовать бег и восстановление. Без повышения длительности.",
         })
         assert created.status_code == 200, created.text
         profile = created.url.path
@@ -82,8 +85,14 @@ def signed_in(tmp_path, monkeypatch):
 
 def test_coach_approval_is_the_only_way_to_replace_a_workout(signed_in, monkeypatch):
     coach, athlete, profile, today = signed_in
-    model = AsyncMock(return_value=ModelDecision(option="use_recovery"))
-    monkeypatch.setattr(product, "choose_option", model)
+    model = AsyncMock(return_value=Assessment(
+        summary="По заметкам стоит сократить ближайшее занятие.", needs_review=False, questions=[],
+        signals=[Observation(observation="После бега отмечена усталость ног.", dates=[today])],
+        adjustments=[Adjustment(session_id=1, title="Лёгкая ходьба",
+                                blocks=[Block(title="Ходьба", minutes=n, description="Спокойный темп") for n in (5, 10, 5)],
+                                reason="В журнале отмечена усталость.")],
+    ))
+    monkeypatch.setattr(coach_agent, "request_draft", model)
 
     draft = coach.post(f"{profile}/analysis")
     assert draft.status_code == 200 and "Утвердить замену" in draft.text and "Лёгкая ходьба" in draft.text
@@ -110,7 +119,7 @@ def test_coach_approval_is_the_only_way_to_replace_a_workout(signed_in, monkeypa
 def test_access_boundaries_and_safety_handoff(signed_in, monkeypatch):
     coach, athlete, profile, today = signed_in
     model = AsyncMock()
-    monkeypatch.setattr(product, "choose_option", model)
+    monkeypatch.setattr(coach_agent, "request_draft", model)
     coach.post("/athletes", data={"name": "Другой", "sport": "Бег", "goal": "Подготовка"})
     assert athlete.get("/athletes/2?tab=journal").status_code == 404
     assert athlete.get(f"{profile}?tab=analysis").status_code == 403
@@ -175,7 +184,7 @@ def test_journal_csv_scopes_rows_and_keeps_spreadsheet_text(signed_in):
 def test_new_coaches_register_and_only_access_their_own_team(signed_in, monkeypatch):
     coach, athlete, profile, today = signed_in
     model = AsyncMock()
-    monkeypatch.setattr(product, "choose_option", model)
+    monkeypatch.setattr(coach_agent, "request_draft", model)
     with BrowserClient(product.app, base_url="http://localhost") as other:
         duplicate = other.post("/register", data={
             "name": "Другой тренер", "login": "COACH-TEST", "password": "another-coach-passphrase",
@@ -243,3 +252,72 @@ def test_role_selection_and_invite_retry(signed_in):
         assert accepted.status_code == 200 and "Новый спортсмен" in accepted.text
         assert accepted.url.path == created.url.path
         assert newcomer.get(profile).status_code == 404
+
+
+def test_generated_week_requires_review_and_is_applied_once(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    assert coach.post(f"{profile}/workouts/1/delete").status_code == 200
+    model = AsyncMock(return_value=WeekPlan(
+        summary="Три лёгких занятия с днями отдыха.", needs_review=False, questions=[],
+        signals=[Observation(observation="В журнале отмечена усталость после бега.", dates=[today])],
+        sessions=[Session(day_offset=day, title=f"Бег с ходьбой {day}",
+                          blocks=[Block(title="Разминка", minutes=5, description="Ходьба"),
+                                  Block(title="Основная часть", minutes=15, description="Бег с ходьбой"),
+                                  Block(title="Завершение", minutes=5, description="Ходьба")],
+                          reason="Доступное время и восстановление по методике тренера.") for day in (1, 3, 5)],
+    ))
+    monkeypatch.setattr(coach_agent, "request_draft", model)
+    draft = coach.post(f"{profile}/analysis", data={"mode": "plan"})
+    assert draft.status_code == 200 and "Утвердить неделю" in draft.text
+    assert "Бег с ходьбой 1" in draft.text and "Разминка · 5 мин" in draft.text
+    assert "Бег с ходьбой" not in athlete.get(f"{profile}?tab=plan").text
+    assert athlete.post(f"{profile}/analysis", data={"mode": "plan"}).status_code == 403
+    assert athlete.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 403
+    assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 200
+    assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 200
+    with store.connection() as db:
+        sessions = db.execute("SELECT date, title, minutes FROM workouts WHERE athlete_id = 1 ORDER BY date").fetchall()
+        assert len(sessions) == 3 and all(row["minutes"] == 25 for row in sessions)
+    plan = athlete.get(f"{profile}?tab=plan").text
+    assert "Бег с ходьбой 1" in plan and "Основная часть · 15 мин" in plan
+    again = coach.post(f"{profile}/analysis", data={"mode": "plan"})
+    assert "План на неделю уже существует" in again.text
+    assert model.await_count == 1
+
+
+def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    model = AsyncMock(return_value=Assessment(
+        summary="Сохранить занятия.", needs_review=False, questions=[], adjustments=[],
+        signals=[Observation(observation="Есть запись о тренировке.", dates=[today])],
+    ))
+    monkeypatch.setattr(coach_agent, "request_draft", model)
+    assert coach.post(f"{profile}/analysis").status_code == 200
+    updated = coach.post(f"{profile}/profile", data={
+        "name": "Тестовый спортсмен", "sport": "Бег", "goal": "Новая цель",
+        "training_context": "Опытный бегун без ограничений.", "coach_method": "Только ходьба.",
+        "session_minutes": 20, "sessions_per_week": 2,
+    })
+    assert updated.status_code == 200 and "Только ходьба" in updated.text
+    assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 409
+    model.side_effect = ValueError("Invalid model JSON")
+    failed = coach.post(f"{profile}/analysis")
+    assert failed.status_code == 503 and "ИИ не вернул корректный черновик" in failed.text
+    assert "Интервалы" in athlete.get(f"{profile}?tab=plan").text
+    with store.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM analyses").fetchone()[0] == 1
+
+
+def test_new_data_during_generation_prevents_saving_outdated_draft(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    async def concurrent_change(week, mode):
+        with store.connection() as db, store.write(db):
+            db.execute("UPDATE checkins SET fatigue = 6 WHERE athlete_id = 1")
+        return Assessment(summary="Данные были пригодны для разбора.", needs_review=False, questions=[], adjustments=[],
+                          signals=[Observation(observation="В журнале есть выполненное занятие.", dates=[today])])
+    monkeypatch.setattr(coach_agent, "request_draft", concurrent_change)
+    response = coach.post(f"{profile}/analysis")
+    assert response.status_code == 409
+    with store.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM analyses").fetchone()[0] == 0
+        assert db.execute("SELECT title FROM workouts WHERE id = 1").fetchone()[0] == "Интервалы"
