@@ -84,6 +84,10 @@ app = FastAPI(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
+templates.env.globals["asset_versions"] = {
+    filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
+    for filename in ("product.css", "product.js")
+}
 
 
 def display_date(value: str) -> str:
@@ -296,7 +300,9 @@ async def browser_protection(request: Request, call_next):
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     )
-    if not request.url.path.startswith("/static/"):
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    else:
         response.headers["Cache-Control"] = "no-store"
     return response
 

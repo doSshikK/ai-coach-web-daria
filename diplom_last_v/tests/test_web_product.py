@@ -1,5 +1,6 @@
 import csv
 from datetime import timedelta
+import hashlib
 import io
 import re
 from unittest.mock import AsyncMock
@@ -18,6 +19,22 @@ class BrowserClient(TestClient):
             self.get("/login")
         token = self.cookies.get(product.CSRF_COOKIE)
         return super().post(url, data={"csrf": token, **(data or {})}, **kwargs)
+
+
+def test_login_assets_use_current_content_versions(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_COACH_DB", str(tmp_path / "assets.db"))
+    with TestClient(product.app, base_url="http://localhost") as client:
+        page = client.get("/login")
+        assert page.headers["cache-control"] == "no-store"
+        for filename in ("product.css", "product.js"):
+            resource = re.search(rf'/static/{re.escape(filename)}\?v=([a-f0-9]+)', page.text)
+            assert resource is not None
+            response = client.get(resource.group(0), headers={"If-None-Match": '"old-version"'})
+            assert response.status_code == 200
+            assert resource.group(1) == hashlib.sha256(response.content).hexdigest()[:12]
+            assert response.headers["cache-control"] == "no-cache"
+            if filename == "product.css":
+                assert b".auth-roles" in response.content and b".auth-actions" in response.content
 
 
 @pytest.fixture

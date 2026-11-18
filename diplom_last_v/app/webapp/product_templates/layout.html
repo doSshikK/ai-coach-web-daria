@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#14251f">
   <title>{% block title %}AI Coach{% endblock %}</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/product.css">
-  <script src="/static/product.js" defer></script>
+  <link rel="stylesheet" href="/static/product.css?v={{ asset_versions['product.css'] }}">
+  <script src="/static/product.js?v={{ asset_versions['product.js'] }}" defer></script>
 </head>
 <body class="{{ 'workspace role-' ~ account.role if account else 'public' }}">
   {% if account %}
