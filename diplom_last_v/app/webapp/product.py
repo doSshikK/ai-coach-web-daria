@@ -6,10 +6,10 @@ from datetime import date, datetime, timedelta
 import hashlib
 import hmac
 import io
-import json
 from pathlib import Path
 import secrets
-import sqlite3
+import psycopg
+from psycopg.types.json import Jsonb
 import time
 from typing import Annotated, Literal
 
@@ -22,7 +22,8 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core.weekly import ModelUnavailable
-from app.core.coach_agent import MODEL as COACH_MODEL, build_report
+from app.core.coach_agent import build_report
+from app.core.llm_settings import model_label
 from app.webapp import product_store as store
 
 HERE = Path(__file__).parent
@@ -85,7 +86,7 @@ app = FastAPI(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
-templates.env.globals["coach_model"] = COACH_MODEL
+templates.env.globals["coach_model"] = model_label
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
     for filename in ("product.css", "product.js")
@@ -106,11 +107,14 @@ templates.env.filters.update(day=display_date, stamp=display_timestamp)
 
 
 def db_connection():
-    with store.connection() as db:
-        yield db
+    try:
+        with store.connection() as db:
+            yield db
+    except psycopg.OperationalError:
+        raise HTTPException(503, "PostgreSQL недоступен. Проверьте, что служба базы запущена.") from None
 
 
-DB = Annotated[sqlite3.Connection, Depends(db_connection)]
+DB = Annotated[psycopg.Connection, Depends(db_connection)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Detail = Annotated[str, StringConstraints(strip_whitespace=True, max_length=800)]
@@ -234,21 +238,21 @@ def profile_url(athlete: int, tab: str = "overview") -> str:
     return f"/athletes/{athlete}?tab={tab}"
 
 
-def current_account(request: Request, db: DB) -> sqlite3.Row | None:
+def current_account(request: Request, db: DB) -> dict | None:
     token = request.cookies.get(COOKIE, "")
     if not token or len(token) > 128:
         return None
     return db.execute(
         """SELECT a.id, a.name, a.role, a.athlete_id FROM access_sessions AS s
-           JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = ? AND s.expires > ?""",
+           JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = %s AND s.expires > %s""",
         (digest(token), int(time.time())),
     ).fetchone()
 
 
-Account = Annotated[sqlite3.Row | None, Depends(current_account)]
+Account = Annotated[dict | None, Depends(current_account)]
 
 
-def require(account: sqlite3.Row | None, role: str | None = None) -> sqlite3.Row:
+def require(account: dict | None, role: str | None = None) -> dict:
     if account is None:
         raise HTTPException(401)
     if role and account["role"] != role:
@@ -256,27 +260,27 @@ def require(account: sqlite3.Row | None, role: str | None = None) -> sqlite3.Row
     return account
 
 
-def athlete_for(db: sqlite3.Connection, account: sqlite3.Row | None, athlete_id: int) -> sqlite3.Row:
+def athlete_for(db: psycopg.Connection, account: dict | None, athlete_id: int) -> dict:
     identity = require(account)
     if identity["role"] == "athlete" and identity["athlete_id"] != athlete_id:
         raise HTTPException(404, "Карточка спортсмена не найдена.")
     athlete = db.execute(
         """SELECT a.*, EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active
-           FROM athletes AS a WHERE a.id = ?""", (athlete_id,),
+           FROM athletes AS a WHERE a.id = %s""", (athlete_id,),
     ).fetchone()
     if athlete is None or (identity["role"] == "coach" and athlete["coach_account_id"] != identity["id"]):
         raise HTTPException(404, "Карточка спортсмена не найдена.")
     return athlete
 
 
-def sign_in(request: Request, db: sqlite3.Connection, account_id: int, notice: str | None = None):
+def sign_in(request: Request, db: psycopg.Connection, account_id: int, notice: str | None = None):
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     previous = request.cookies.get(COOKIE, "")
     with store.write(db):
-        db.execute("DELETE FROM access_sessions WHERE expires <= ? OR token_hash = ?", (now, digest(previous)))
+        db.execute("DELETE FROM access_sessions WHERE expires <= %s OR token_hash = %s", (now, digest(previous)))
         db.execute(
-            "INSERT INTO access_sessions VALUES (?, ?, ?)", (digest(token), account_id, now + SESSION_AGE),
+            "INSERT INTO access_sessions VALUES (%s, %s, %s)", (digest(token), account_id, now + SESSION_AGE),
         )
     response = redirect("/", notice)
     response.set_cookie(
@@ -328,6 +332,14 @@ async def invalid_form(request: Request, exc: RequestValidationError):
     return render(request, "error.html", 422, message=message)
 
 
+@app.get("/health/ready")
+def readiness(db: DB):
+    db.execute("SELECT 1")
+    from app.core.llm_settings import settings
+    config=settings()
+    return {"app":"ai-coach","database":"postgresql","ai_provider":config.provider,"model":config.model}
+
+
 @app.get("/")
 def home(request: Request, db: DB, account: Account):
     if account is None:
@@ -340,12 +352,12 @@ def home(request: Request, db: DB, account: Account):
         """SELECT a.id, a.name, a.sport, a.goal,
                   EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active,
                   c.date AS last_checkin,
-                  c.date >= ? AND (c.pain <> '' OR c.fatigue >= a.fatigue_limit
+                  c.date >= %s AND (c.pain <> '' OR c.fatigue >= a.fatigue_limit
                                    OR c.sleep_quality <= a.sleep_limit) AS needs_attention
            FROM athletes AS a LEFT JOIN checkins AS c ON c.athlete_id = a.id
                 AND c.date = (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id)
-           WHERE a.coach_account_id = ?
-           ORDER BY needs_attention DESC, a.name COLLATE NOCASE, a.id""",
+           WHERE a.coach_account_id = %s
+           ORDER BY needs_attention DESC NULLS LAST, lower(a.name), a.id""",
         ((today - timedelta(days=6)).isoformat(), account["id"]),
     ).fetchall()
     return render(request, "team.html", account=account, athletes=teammates, today=today.isoformat())
@@ -368,10 +380,10 @@ def register(request: Request, form: Annotated[RegistrationForm, Form()], db: DB
     try:
         with store.write(db):
             account = db.execute(
-                "INSERT INTO accounts (login, password_hash, name, role) VALUES (?, ?, ?, 'coach')",
+                "INSERT INTO accounts (login, password_hash, name, role) VALUES (%s, %s, %s, 'coach') RETURNING id",
                 (form.login, hashed, form.name),
-            ).lastrowid
-    except sqlite3.IntegrityError:
+            ).fetchone()["id"]
+    except psycopg.IntegrityError:
         return render(
             request, "auth.html", 409, mode="register", role="coach",
             error="Этот логин уже занят. Выберите другой или войдите в свой аккаунт.",
@@ -387,7 +399,7 @@ def login_page(request: Request, account: Account, role: Literal["coach", "athle
 
 @app.post("/login")
 def login(request: Request, form: Annotated[LoginForm, Form()], db: DB):
-    account = db.execute("SELECT id, password_hash, role FROM accounts WHERE login = ?", (form.login,)).fetchone()
+    account = db.execute("SELECT id, password_hash, role FROM accounts WHERE login = %s", (form.login,)).fetchone()
     expected = account["password_hash"] if account else DUMMY_HASH
     actual = password_hash(form.password, bytes.fromhex(expected.split(":", 1)[0]))
     if not (hmac.compare_digest(actual, expected) and account and (form.role is None or account["role"] == form.role)):
@@ -401,7 +413,7 @@ def login(request: Request, form: Annotated[LoginForm, Form()], db: DB):
 @app.post("/logout")
 def logout(request: Request, db: DB):
     with store.write(db):
-        db.execute("DELETE FROM access_sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
+        db.execute("DELETE FROM access_sessions WHERE token_hash = %s", (digest(request.cookies.get(COOKIE, "")),))
     response = redirect("/login")
     response.delete_cookie(COOKIE)
     return response
@@ -418,7 +430,7 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
     try:
         with store.write(db):
             athlete = db.execute(
-                "SELECT id, name FROM athletes WHERE invite_hash = ? AND invite_expires > ?",
+                "SELECT id, name FROM athletes WHERE invite_hash = %s AND invite_expires > %s FOR UPDATE",
                 (digest(form.code), int(time.time())),
             ).fetchone()
             if athlete is None:
@@ -429,11 +441,11 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
                 )
             account = db.execute(
                 """INSERT INTO accounts (login, password_hash, name, role, athlete_id)
-                   VALUES (?, ?, ?, 'athlete', ?)""",
+                   VALUES (%s, %s, %s, 'athlete', %s) RETURNING id""",
                 (form.login, hashed, athlete["name"], athlete["id"]),
-            ).lastrowid
-            db.execute("UPDATE athletes SET invite_hash = NULL, invite_expires = NULL WHERE id = ?", (athlete["id"],))
-    except sqlite3.IntegrityError:
+            ).fetchone()["id"]
+            db.execute("UPDATE athletes SET invite_hash = NULL, invite_expires = NULL WHERE id = %s", (athlete["id"],))
+    except psycopg.IntegrityError:
         return render(
             request, "auth.html", 409, mode="activate", role="athlete",
             error="Логин занят. Выберите другой.", values={"login": form.login},
@@ -448,10 +460,10 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
         athlete_id = db.execute(
             """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit, coach_account_id,
                                     training_context, coach_method, sessions_per_week, session_minutes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
             (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, coach["id"],
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes),
-        ).lastrowid
+        ).fetchone()["id"]
     return redirect(profile_url(athlete_id), "profile")
 
 
@@ -459,14 +471,14 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
 def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB, account: Account):
     require(account, "coach")
     athlete_for(db, account, athlete_id)
-    with store.write(db):
+    with store.write(db, athlete_id):
         db.execute(
-            """UPDATE athletes SET name = ?, sport = ?, goal = ?, fatigue_limit = ?, sleep_limit = ?,
-               training_context = ?, coach_method = ?, sessions_per_week = ?, session_minutes = ? WHERE id = ?""",
+            """UPDATE athletes SET name = %s, sport = %s, goal = %s, fatigue_limit = %s, sleep_limit = %s,
+               training_context = %s, coach_method = %s, sessions_per_week = %s, session_minutes = %s WHERE id = %s""",
             (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit,
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes, athlete_id),
         )
-        db.execute("UPDATE accounts SET name = ? WHERE athlete_id = ?", (form.name, athlete_id))
+        db.execute("UPDATE accounts SET name = %s WHERE athlete_id = %s", (form.name, athlete_id))
     return redirect(profile_url(athlete_id), "profile")
 
 
@@ -474,12 +486,12 @@ def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB
 def invite(request: Request, athlete_id: int, db: DB, account: Account):
     require(account, "coach")
     code = secrets.token_urlsafe(18)
-    with store.write(db):
+    with store.write(db, athlete_id):
         athlete = athlete_for(db, account, athlete_id)
         if athlete["active"]:
             raise HTTPException(409, "Кабинет этого спортсмена уже активирован.")
         db.execute(
-            "UPDATE athletes SET invite_hash = ?, invite_expires = ? WHERE id = ?",
+            "UPDATE athletes SET invite_hash = %s, invite_expires = %s WHERE id = %s",
             (digest(code), int(time.time()) + INVITE_AGE, athlete_id),
         )
     activation_url = str(request.url.replace(path="/activate", query=""))
@@ -521,23 +533,23 @@ def athlete_page(
         context["plan_day"] = (day if day and today <= day <= today + timedelta(days=366) else today).isoformat()
         context["workouts"] = db.execute(
             """SELECT w.*, EXISTS(SELECT 1 FROM workout_logs WHERE workout_id = w.id) AS logged
-               FROM workouts AS w WHERE w.athlete_id = ? AND w.date >= ? ORDER BY w.date, w.id""",
+               FROM workouts AS w WHERE w.athlete_id = %s AND w.date >= %s ORDER BY w.date, w.id""",
             (athlete_id, today.isoformat()),
         ).fetchall()
     elif tab == "journal":
         args = (athlete_id, context["history_start"], today.isoformat())
         context["journal"], context["checkins"] = store.journal_entries(db, athlete_id, today)
         context["recent_plan"] = db.execute(
-            "SELECT * FROM workouts WHERE athlete_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC", args,
+            "SELECT * FROM workouts WHERE athlete_id = %s AND date BETWEEN %s AND %s ORDER BY date DESC, id DESC", args,
         ).fetchall()
         context["selected_workout"] = next((item for item in context["recent_plan"] if item["id"] == planned), None)
     else:
         latest_hash = store.fingerprint(store.snapshot(db, athlete, today))
         context["analyses"] = [
-            {**dict(row), "payload": json.loads(row["result"]), "fresh": row["snapshot_hash"] == latest_hash}
+            {**dict(row), "payload": row["result"], "fresh": row["snapshot_hash"] == latest_hash}
             for row in db.execute(
                 """SELECT id, result, created_at, review, snapshot_hash FROM analyses
-                   WHERE athlete_id = ? ORDER BY id DESC LIMIT 20""", (athlete_id,),
+                   WHERE athlete_id = %s ORDER BY id DESC LIMIT 20""", (athlete_id,),
             )
         ]
     return render(request, "athlete.html", **context)
@@ -583,11 +595,11 @@ def add_workout(athlete_id: int, form: Annotated[WorkoutForm, Form()], db: DB, a
     require(account, "coach")
     athlete_for(db, account, athlete_id)
     check_workout_date(form.day)
-    with store.write(db):
+    with store.write(db, athlete_id):
         db.execute(
             """INSERT INTO workouts (date, title, minutes, instructions, recovery_title,
                                      recovery_minutes, recovery_instructions, athlete_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (*form.fields(), athlete_id),
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", (*form.fields(), athlete_id),
         )
     return redirect(profile_url(athlete_id, "plan"), "plan")
 
@@ -597,11 +609,11 @@ def update_workout(athlete_id: int, workout_id: int, form: Annotated[WorkoutForm
     require(account, "coach")
     athlete_for(db, account, athlete_id)
     check_workout_date(form.day)
-    with store.write(db):
+    with store.write(db, athlete_id):
         updated = db.execute(
-            """UPDATE workouts SET date = ?, title = ?, minutes = ?, instructions = ?, recovery_title = ?,
-                                   recovery_minutes = ?, recovery_instructions = ?
-               WHERE athlete_id = ? AND id = ? AND date >= ?
+            """UPDATE workouts SET date = %s, title = %s, minutes = %s, instructions = %s, recovery_title = %s,
+                                   recovery_minutes = %s, recovery_instructions = %s
+               WHERE athlete_id = %s AND id = %s AND date >= %s
                  AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
             (*form.fields(), athlete_id, workout_id, store.today().isoformat()),
         ).rowcount
@@ -614,9 +626,9 @@ def update_workout(athlete_id: int, workout_id: int, form: Annotated[WorkoutForm
 def delete_workout(athlete_id: int, workout_id: int, db: DB, account: Account):
     require(account, "coach")
     athlete_for(db, account, athlete_id)
-    with store.write(db):
+    with store.write(db, athlete_id):
         deleted = db.execute(
-            """DELETE FROM workouts WHERE athlete_id = ? AND id = ? AND date >= ?
+            """DELETE FROM workouts WHERE athlete_id = %s AND id = %s AND date >= %s
                  AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
             (athlete_id, workout_id, store.today().isoformat()),
         ).rowcount
@@ -637,20 +649,21 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
     athlete_for(db, account, athlete_id)
     check_log_date(form.day)
     title = form.title
-    with store.write(db):
+    with store.write(db, athlete_id):
         if form.workout_id is not None:
             workout = db.execute(
-                "SELECT title, date FROM workouts WHERE id = ? AND athlete_id = ?", (form.workout_id, athlete_id),
+                "SELECT title, date FROM workouts WHERE id = %s AND athlete_id = %s", (form.workout_id, athlete_id),
             ).fetchone()
             if workout is None:
                 raise HTTPException(404, "Тренировка не найдена в вашем плане.")
             if workout["date"] > store.today().isoformat():
                 raise HTTPException(422, "Запись можно добавить после наступления даты тренировки.")
             title = workout["title"]
+        conflict = "(athlete_id, workout_id)" if form.workout_id is not None else "(athlete_id, date, title) WHERE workout_id IS NULL"
         db.execute(
-            """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT DO UPDATE SET date = excluded.date, status = excluded.status,
+            f"""INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe, notes)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT {conflict} DO UPDATE SET date = excluded.date, status = excluded.status,
                                          rpe = excluded.rpe, notes = excluded.notes""",
             (athlete_id, form.workout_id, form.day.isoformat(), title, form.status,
              None if form.status == "Пропущено" else form.rpe, form.notes),
@@ -664,9 +677,9 @@ def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, a
     athlete_for(db, account, athlete_id)
     check_log_date(form.day)
     pain = form.pain or ("В опросе отмечена боль." if form.has_pain else "")
-    with store.write(db):
+    with store.write(db, athlete_id):
         db.execute(
-            """INSERT INTO checkins (athlete_id, date, fatigue, sleep_quality, pain) VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO checkins (athlete_id, date, fatigue, sleep_quality, pain) VALUES (%s, %s, %s, %s, %s)
                ON CONFLICT (athlete_id, date) DO UPDATE SET fatigue = excluded.fatigue,
                    sleep_quality = excluded.sleep_quality, pain = excluded.pain""",
             (athlete_id, form.day.isoformat(), form.fatigue, form.sleep_quality, pain),
@@ -688,21 +701,21 @@ async def run_analysis(
         result = await build_report(week, mode)
     except ModelUnavailable as error:
         raise HTTPException(503, str(error)) from error
-    with store.write(db):
+    with store.write(db, athlete_id):
         current = store.snapshot(db, athlete_for(db, account, athlete_id), store.today())
         if store.fingerprint(current) != snapshot_hash:
             raise HTTPException(409, "Данные обновились во время анализа. Запустите его ещё раз.")
         latest = db.execute(
-            "SELECT snapshot_hash, result, review FROM analyses WHERE athlete_id = ? ORDER BY id DESC LIMIT 1",
+            "SELECT snapshot_hash, result, review FROM analyses WHERE athlete_id = %s ORDER BY id DESC LIMIT 1",
             (athlete_id,),
         ).fetchone()
-        payload = json.dumps(result, ensure_ascii=False)
+        payload = result
         if not latest or (latest["snapshot_hash"], latest["result"], latest["review"]) != (
             snapshot_hash, payload, "pending",
         ):
             db.execute(
-                "INSERT INTO analyses (athlete_id, snapshot_hash, result, created_at) VALUES (?, ?, ?, ?)",
-                (athlete_id, snapshot_hash, payload, int(time.time())),
+                "INSERT INTO analyses (athlete_id, snapshot_hash, result, created_at) VALUES (%s, %s, %s, %s)",
+                (athlete_id, snapshot_hash, Jsonb(payload), int(time.time())),
             )
     return redirect(profile_url(athlete_id, "analysis"), "analysis")
 
@@ -713,17 +726,17 @@ def review_analysis(
     review: Annotated[Literal["approved", "declined", "acknowledged"], Form()],
 ):
     require(account, "coach")
-    with store.write(db):
+    with store.write(db, athlete_id):
         athlete = athlete_for(db, account, athlete_id)
         analysis = db.execute(
-            "SELECT snapshot_hash, result, review FROM analyses WHERE id = ? AND athlete_id = ?",
+            "SELECT snapshot_hash, result, review FROM analyses WHERE id = %s AND athlete_id = %s FOR UPDATE",
             (analysis_id, athlete_id),
         ).fetchone()
         if analysis is None:
             raise HTTPException(404, "Анализ не найден.")
         if analysis["review"] != "pending":
             return redirect(profile_url(athlete_id, "analysis"), analysis["review"])
-        result = json.loads(analysis["result"])
+        result = analysis["result"]
         if review == "approved":
             if result["status"] != "draft_ready":
                 raise HTTPException(409, "Сначала проверьте причину передачи и обновите данные.")
@@ -737,15 +750,15 @@ def review_analysis(
                 for session in result["draft_sessions"]:
                     db.execute(
                         """INSERT INTO workouts (athlete_id, date, title, minutes, instructions)
-                           VALUES (?, ?, ?, ?, ?)""",
+                           VALUES (%s, %s, %s, %s, %s)""",
                         (athlete_id, session["date"], session["title"], session["minutes"], session["instructions"]),
                     )
             for adjustment in result["draft_adjustments"]:
                 if "title" in adjustment:
                     updated = db.execute(
-                        """UPDATE workouts SET title = ?, minutes = ?, instructions = ?,
+                        """UPDATE workouts SET title = %s, minutes = %s, instructions = %s,
                            recovery_title = '', recovery_minutes = NULL, recovery_instructions = ''
-                           WHERE id = ? AND athlete_id = ? AND date > ?
+                           WHERE id = %s AND athlete_id = %s AND date > %s
                            AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
                         (adjustment["title"], adjustment["minutes"], adjustment["instructions"],
                          adjustment["session_id"], athlete_id, end.isoformat()),
@@ -756,14 +769,14 @@ def review_analysis(
                 updated = db.execute(
                     """UPDATE workouts SET title = recovery_title, minutes = recovery_minutes,
                        instructions = recovery_instructions, recovery_title = '', recovery_minutes = NULL,
-                       recovery_instructions = '' WHERE id = ? AND athlete_id = ? AND recovery_title <> ''
-                       AND date > ? AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
+                       recovery_instructions = '' WHERE id = %s AND athlete_id = %s AND recovery_title <> ''
+                       AND date > %s AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
                     (adjustment["session_id"], athlete_id, end.isoformat()),
                 ).rowcount
                 if updated != 1:
                     raise HTTPException(409, "Тренировка изменилась. Запустите новый анализ.")
         db.execute(
-            "UPDATE analyses SET review = ?, reviewed_at = ? WHERE id = ?",
+            "UPDATE analyses SET review = %s, reviewed_at = %s WHERE id = %s",
             (review, int(time.time()), analysis_id),
         )
     return redirect(profile_url(athlete_id, "analysis"), review)

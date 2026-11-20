@@ -23,7 +23,6 @@ class BrowserClient(TestClient):
 
 
 def test_login_assets_use_current_content_versions(tmp_path, monkeypatch):
-    monkeypatch.setenv("AI_COACH_DB", str(tmp_path / "assets.db"))
     with TestClient(product.app, base_url="http://localhost") as client:
         page = client.get("/login")
         assert page.headers["cache-control"] == "no-store"
@@ -40,7 +39,6 @@ def test_login_assets_use_current_content_versions(tmp_path, monkeypatch):
 
 @pytest.fixture
 def signed_in(tmp_path, monkeypatch):
-    monkeypatch.setenv("AI_COACH_DB", str(tmp_path / "release.db"))
     with (
         BrowserClient(product.app, base_url="http://localhost") as coach,
         BrowserClient(product.app, base_url="http://localhost") as athlete,
@@ -305,7 +303,7 @@ def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signe
     assert failed.status_code == 503 and "ИИ не вернул корректный черновик" in failed.text
     assert "Интервалы" in athlete.get(f"{profile}?tab=plan").text
     with store.connection() as db:
-        assert db.execute("SELECT COUNT(*) FROM analyses").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) AS count FROM analyses").fetchone()["count"] == 1
 
 
 def test_new_data_during_generation_prevents_saving_outdated_draft(signed_in, monkeypatch):
@@ -319,5 +317,33 @@ def test_new_data_during_generation_prevents_saving_outdated_draft(signed_in, mo
     response = coach.post(f"{profile}/analysis")
     assert response.status_code == 409
     with store.connection() as db:
-        assert db.execute("SELECT COUNT(*) FROM analyses").fetchone()[0] == 0
-        assert db.execute("SELECT title FROM workouts WHERE id = 1").fetchone()[0] == "Интервалы"
+        assert db.execute("SELECT COUNT(*) AS count FROM analyses").fetchone()["count"] == 0
+        assert db.execute("SELECT title FROM workouts WHERE id = 1").fetchone()["title"] == "Интервалы"
+
+
+def test_postgres_upserts_replace_existing_journal_and_checkin(signed_in):
+    coach,athlete,profile,today=signed_in
+    data={'day':today.isoformat(),'title':'Лёгкий бег','status':'Выполнено','rpe':3,'notes':'Повторная запись'}
+    assert athlete.post(f'{profile}/journal',data=data).status_code==200
+    assert athlete.post(f'{profile}/checkins',data={'day':today.isoformat(),'fatigue':4,'sleep_quality':8}).status_code==200
+    with store.connection() as db:
+        logs=db.execute('SELECT rpe,notes FROM workout_logs WHERE athlete_id=1').fetchall()
+        assert len(logs)==1 and logs[0]['rpe']==3 and logs[0]['notes']=='Повторная запись'
+        assert db.execute('SELECT COUNT(*) AS count FROM checkins WHERE athlete_id=1').fetchone()['count']==1
+
+
+def test_parallel_approvals_insert_a_generated_week_once(signed_in,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    coach,athlete,profile,today=signed_in
+    coach.post(f'{profile}/workouts/1/delete')
+    response=WeekPlan(summary='Три лёгких занятия.',needs_review=False,questions=[],
+        signals=[Observation(observation='В журнале есть запись об усталости.',dates=[today])],
+        sessions=[Session(day_offset=offset,title='Бег с ходьбой',reason='По методике тренера.',
+            blocks=[Block(title='Ходьба',minutes=5,description='Спокойный темп') for _ in range(3)]) for offset in (1,3,5)])
+    monkeypatch.setattr(coach_agent,'request_draft',AsyncMock(return_value=response))
+    assert coach.post(f'{profile}/analysis',data={'mode':'plan'}).status_code==200
+    def approve(_):return coach.post(f'{profile}/analyses/1/review',data={'review':'approved'}).status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(approve,range(2)))==[200,200]
+    with store.connection() as db:
+        assert db.execute('SELECT COUNT(*) AS count FROM workouts WHERE athlete_id=1').fetchone()['count']==3

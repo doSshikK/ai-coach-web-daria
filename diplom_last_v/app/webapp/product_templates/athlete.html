@@ -224,7 +224,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="analysis">
       <button class="button secondary" type="submit">Проанализировать неделю</button>
     </form>
-    <p class="help">Модель запроса: {{ coach_model }} · локальная Ollama. Запрос может занять до трёх минут. При достижении порогов самочувствия решение передаётся тренеру.</p>
+    <p class="help">Модель запроса: {{ coach_model() }}. Запрос может занять до трёх минут. При достижении порогов самочувствия решение передаётся тренеру.</p>
   </section>
   <section class="analysis-results" aria-label="Результаты анализов">
     {% for item in analyses %}
@@ -234,7 +234,7 @@
         <span class="status {{ data.status }}">{{ {'draft_ready': 'Черновик готов', 'review_required': 'Проверка тренером', 'needs_input': 'Нужны данные'}[data.status] }}</span>
         <span class="meta">{{ item.created_at|stamp }}</span>
       </div>
-      <p class="profile-sport">{{ 'План недели' if data.kind == 'plan' else 'Разбор недели' }} · {{ 'Ответ ИИ' if data.source == 'ollama' else 'Проверка данных и условий' }}</p>
+      <p class="profile-sport">{{ 'План недели' if data.kind == 'plan' else 'Разбор недели' }} · {{ 'Ответ ИИ' if data.source in ('ollama', 'groq') else 'Проверка данных и условий' }}</p>
       {% if data.model %}<p class="help">{{ data.model }}</p>{% endif %}
       <h2>{{ data.summary }}</h2>
       {% if data.signals %}<h3>Наблюдения</h3><ul class="analysis-list">{% for signal in data.signals %}<li>{{ signal.observation }}{% if signal.evidence %}<details class="signal-evidence"><summary>Записи, на которые опирается вывод</summary>{% for record in signal.evidence %}<p>{{ record.date|day }} · {% if record.title is defined %}{{ record.title }} · {{ record.status }}{% if record.rpe is not none %} · RPE {{ record.rpe }}{% endif %}{% if record.notes %} · {{ record.notes }}{% endif %}{% else %}Усталость {{ record.fatigue }}/10 · сон {{ record.sleep_quality }}/10{% if record.pain %} · {{ record.pain }}{% endif %}{% endif %}</p>{% endfor %}</details>{% endif %}</li>{% endfor %}</ul>{% endif %}

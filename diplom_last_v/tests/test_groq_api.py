@@ -1,0 +1,75 @@
+from unittest.mock import AsyncMock
+import httpx
+import pytest
+from dotenv import dotenv_values
+from fastapi.testclient import TestClient
+from app.core import groq_api as api,llm_settings
+from app.core.llm_settings import LLMSettings
+from app.core.weekly import ModelUnavailable
+from app.webapp import ai_setup as wizard
+
+KEY='gsk_'+('fictional_key_'*4)
+
+@pytest.mark.asyncio
+async def test_request_authentication_and_json_schema(monkeypatch):
+    def respond(request):
+        import json
+        assert str(request.url)==api.API_URL
+        assert request.headers['Authorization']=='Bearer '+KEY
+        body=json.loads(request.content)
+        assert body['response_format']['json_schema']['strict'] is True
+        assert body['model']=='openai/gpt-oss-20b'
+        return httpx.Response(200,json={'choices':[{'message':{'content':'{"summary":"Готово"}'}}]})
+    real=httpx.AsyncClient
+    monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(respond),**kwargs))
+    result=await api.complete(LLMSettings('groq','openai/gpt-oss-20b',KEY),[{'role':'user','content':'Вымышленный пример'}],{'type':'object'})
+    assert result=='{"summary":"Готово"}'
+
+@pytest.mark.asyncio
+async def test_bad_key_is_rejected_without_saving_response(monkeypatch):
+    real=httpx.AsyncClient
+    monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(lambda _:httpx.Response(401)),**kwargs))
+    with pytest.raises(ModelUnavailable,match='отклонил ключ'):
+        await api.probe(LLMSettings('groq','openai/gpt-oss-20b',KEY))
+
+
+def test_wizard_stores_secret_without_echoing_it(tmp_path,monkeypatch):
+    target=tmp_path/'.env';target.write_text('UNRELATED=kept\n')
+    monkeypatch.setattr(llm_settings,'ENV_PATH',target)
+    monkeypatch.setattr(wizard,'probe',AsyncMock(return_value='Работает'))
+    with TestClient(wizard.app,base_url='http://localhost') as client:
+        assert client.get('/').status_code==403
+        assert client.get('/start/invalid').status_code==403
+        client.get('/start/'+wizard.ENTRY_TOKEN)
+        assert client.post('/connect',data={'csrf':'wrong','api_key':KEY}).status_code==403
+        response=client.post('/connect',data={'csrf':wizard.CSRF_TOKEN,'api_key':KEY})
+        assert response.status_code==200 and 'Groq подключён' in response.text
+        assert KEY not in response.text
+    saved=dotenv_values(target)
+    assert saved['UNRELATED']=='kept' and saved['GROQ_API_KEY']==KEY
+    assert saved['AI_COACH_LLM_PROVIDER']=='groq' and saved['GROQ_VERIFIED_AT']
+    assert target.stat().st_mode & 0o777==0o600
+
+
+def test_wizard_keeps_local_mode_if_api_check_fails(tmp_path,monkeypatch):
+    target=tmp_path/'.env';target.write_text("AI_COACH_LLM_PROVIDER='ollama'\n")
+    monkeypatch.setattr(llm_settings,'ENV_PATH',target)
+    monkeypatch.setattr(wizard,'probe',AsyncMock(side_effect=ModelUnavailable('Проверка не прошла')))
+    with TestClient(wizard.app,base_url='http://localhost') as client:
+        client.get('/start/'+wizard.ENTRY_TOKEN)
+        response=client.post('/connect',data={'csrf':wizard.CSRF_TOKEN,'api_key':KEY})
+        assert response.status_code==502 and KEY not in response.text
+    assert dotenv_values(target)['AI_COACH_LLM_PROVIDER']=='ollama'
+
+
+def test_failed_key_replacement_preserves_the_working_connection(tmp_path,monkeypatch):
+    target=tmp_path/'.env';target.write_text(f"AI_COACH_LLM_PROVIDER='groq'\nGROQ_API_KEY='{KEY}'\n")
+    monkeypatch.delenv('AI_COACH_LLM_PROVIDER',raising=False)
+    monkeypatch.setattr(llm_settings,'ENV_PATH',target)
+    monkeypatch.setattr(wizard,'probe',AsyncMock(side_effect=ModelUnavailable('Новый ключ отклонён')))
+    new_key='gsk_'+('invalid_candidate_'*3)
+    with TestClient(wizard.app,base_url='http://localhost') as client:
+        client.get('/start/'+wizard.ENTRY_TOKEN)
+        response=client.post('/connect',data={'csrf':wizard.CSRF_TOKEN,'api_key':new_key})
+        assert response.status_code==502
+    assert dotenv_values(target)['GROQ_API_KEY']==KEY

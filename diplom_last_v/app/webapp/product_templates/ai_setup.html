@@ -1,0 +1,23 @@
+{% extends 'layout.html' %}
+{% block title %}Подключение Groq · AI Coach{% endblock %}
+{% block content %}
+<section class="panel form-panel narrow">
+  <p class="profile-sport">AI Coach · подключение модели</p>
+  <h1>{{ 'Groq подключён' if success else 'Подключить Groq' }}</h1>
+  {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
+  {% if success %}
+    <p>Ключ хранится в корневом .env и исключён из Git. Это окно можно закрыть.</p>
+    <a class="button primary" href="http://127.0.0.1:8081/">Открыть AI Coach</a>
+  {% else %}
+    <p>В консоли Groq открой «API Keys» → «Create API Key». Вставь сюда <strong>API Key</strong>, который начинается с gsk_. Он сохранится в .env на этом ноутбуке.</p>
+    <form method="post" action="/connect" class="stack" data-async-label="Проверяем ответ Groq…">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>API Key<input type="password" name="api_key" maxlength="8192" autocomplete="off" spellcheck="false" {% if not has_key %}required{% endif %}></label>
+      {% if has_key %}<p class="help">Ключ уже сохранён. Оставь поле пустым, чтобы проверить его ещё раз.</p>{% endif %}
+      <label>Модель<input name="model" value="{{ model }}" required maxlength="100"></label>
+      <p class="help">Для проверки отправится короткая фраза «Привет! Ответь одним словом». Записи спортсменов не используются.</p>
+      <button type="submit" class="button primary">Сохранить и проверить API</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -9,7 +9,8 @@ project_python="$app_dir/.venv/bin/python"
 
 coach_is_running() {
   /usr/bin/curl --noproxy 127.0.0.1 --fail --silent --max-time 1 "${web_url}static/product.js" |
-    /usr/bin/cmp -s "$app_dir/app/webapp/static/product/product.js" -
+    /usr/bin/cmp -s "$app_dir/app/webapp/static/product/product.js" - &&
+    /usr/bin/curl --noproxy 127.0.0.1 --fail --silent --max-time 3 "${web_url}health/ready" >/dev/null
 }
 
 open_cabinet() {
@@ -31,12 +32,19 @@ else
     python3 -m venv "$app_dir/.venv"
   fi
   runtime="$project_python"
-  if ! "$runtime" -c 'import fastapi, httpx, jinja2, python_multipart, uvicorn' >/dev/null 2>&1; then
-    "$runtime" -m pip install -r "$app_dir/requirements.txt"
+  if ! "$runtime" -c 'import fastapi, httpx, jinja2, python_multipart, uvicorn, psycopg' >/dev/null 2>&1; then
+    if command -v uv >/dev/null 2>&1; then
+      uv pip install --python "$runtime" -r "$app_dir/requirements.txt"
+    else
+      "$runtime" -m ensurepip --upgrade
+      "$runtime" -m pip install -r "$app_dir/requirements.txt"
+    fi
   fi
 fi
 
 cd "$app_dir"
+export PYTHONPATH=.
+"$runtime" scripts/ensure_web_database.py
 printf 'AI Coach: %s\nНажмите Ctrl+C, чтобы остановить кабинет.\n' "$web_url"
 launcher_pid=$$
 (

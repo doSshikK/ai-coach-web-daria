@@ -6,7 +6,8 @@ from datetime import date
 import json
 from pathlib import Path
 
-from app.core.coach_agent import MODEL, build_report
+from app.core.coach_agent import build_report
+from app.core.llm_settings import model_label
 
 
 async def check(output: Path | None):
@@ -20,7 +21,7 @@ async def check(output: Path | None):
             expected = case['expected']
             passed = response['status'] == expected['status']
             if 'source' in expected:
-                passed &= response['source'] == expected['source']
+                passed &= response['source'] in ('groq','ollama') if expected['source']=='llm' else response['source']==expected['source']
             if 'sessions' in expected:
                 passed &= len(response['draft_sessions']) == expected['sessions']
             if 'adjust_session_id' in expected:
@@ -38,8 +39,8 @@ async def check(output: Path | None):
         failed |= not passed
         print(f"{'PASS' if passed else 'FAIL'} {case['id']}: {case['name']}", flush=True)
     if output:
-        output.write_text(json.dumps({'model':MODEL,'cases':results}, ensure_ascii=False, indent=2)+'\n')
-    print(f"{sum(item['passed'] for item in results)}/{len(results)} · {MODEL}", flush=True)
+        output.write_text(json.dumps({'model':model_label(),'cases':results}, ensure_ascii=False, indent=2)+'\n')
+    print(f"{sum(item['passed'] for item in results)}/{len(results)} · {model_label()}", flush=True)
     return 1 if failed else 0
 
 

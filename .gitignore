@@ -1,2 +1,6 @@
 .env
 /.opencode/opencode.db*
+
+/readiness-result*.json
+/.env.lock
+/.env-*

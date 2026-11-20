@@ -107,7 +107,17 @@ async def test_model_request_uses_real_context_and_validates_json(week, monkeypa
     monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs))
     response = await agent.request_draft(week, "analysis")
     assert isinstance(response, agent.Assessment)
-    assert captured["model"] == agent.MODEL
+    assert captured["model"] == agent.model_label()
     assert "coach_method" in captured["messages"][1]["content"]
     assert "athlete_id" not in captured["messages"][1]["content"]
     assert captured["format"]["properties"]["adjustments"]
+
+@pytest.mark.asyncio
+async def test_groq_result_records_the_actual_provider(week,monkeypatch):
+    from app.core.llm_settings import LLMSettings
+    monkeypatch.setattr(agent,'settings',lambda:LLMSettings('groq','openai/gpt-oss-20b','fictional-key'))
+    call=AsyncMock(return_value=assessment().model_dump_json())
+    monkeypatch.setattr(agent,'groq_complete',call)
+    result=await agent.build_report(week)
+    assert result['source']=='groq' and result['model']=='openai/gpt-oss-20b'
+    assert result['status']=='draft_ready' and result['draft_adjustments'][0]['session_id']==4
