@@ -24,7 +24,8 @@ async def check(output:Path):
         postgres=True
     except Exception:postgres=False
     print(f"{'PASS' if postgres else 'FAIL'} PostgreSQL",flush=True)
-    executable=shutil.which('opencode') or str(Path.home()/'.opencode/bin/opencode')
+    official=Path.home()/'.opencode/bin/opencode'
+    executable=str(official) if official.is_file() else shutil.which('opencode')
     try:
         result=subprocess.run([executable,'run','--agent','plan','--format','json','--title','AI Coach readiness',
             'Не меняй файлы и не вызывай инструменты. Ответь одной короткой фразой, что ты готов.'],
