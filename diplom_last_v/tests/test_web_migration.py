@@ -64,7 +64,7 @@ def test_original_team_sessions_and_invitations_survive_multi_coach_migration(tm
             page = invited.get("/activate")
             token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
             activated = invited.post("/activate", data={
-                "csrf": token, "code": "legacy-invitation-code",
+                "csrf": token, "name": "Ожидающий спортсмен", "code": "legacy-invitation-code",
                 "login": "invited", "password": "invited-athlete-passphrase",
             })
             assert activated.status_code == 200 and activated.url.path == "/athletes/8"

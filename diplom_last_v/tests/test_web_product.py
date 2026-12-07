@@ -58,7 +58,7 @@ def signed_in(tmp_path, monkeypatch):
         profile = created.url.path
         invitation = coach.post(f"{profile}/invite")
         code = re.search(r'id="invite-code" readonly value="([^"]+)"', invitation.text).group(1)
-        credentials = {"code": code, "login": "athlete-test", "password": "test-athlete-passphrase"}
+        credentials = {"name": "Тестовый спортсмен", "code": code, "login": "athlete-test", "password": "test-athlete-passphrase"}
         activated = athlete.post("/activate", data=credentials)
         assert activated.status_code == 200 and "Кабинет спортсмена" in activated.text
         assert coach.post("/activate", data=credentials).status_code == 400
@@ -118,7 +118,7 @@ def test_access_boundaries_and_safety_handoff(signed_in, monkeypatch):
     coach, athlete, profile, today = signed_in
     model = AsyncMock()
     monkeypatch.setattr(coach_agent, "request_draft", model)
-    coach.post("/athletes", data={"name": "Другой", "sport": "Бег", "goal": "Подготовка"})
+    coach.post("/athletes", data={"name": "Другой спортсмен", "sport": "Бег", "goal": "Подготовка"})
     assert athlete.get("/athletes/2?tab=journal").status_code == 404
     assert athlete.get(f"{profile}?tab=analysis").status_code == 403
     assert coach.post(f"{profile}/checkins", data={
@@ -136,7 +136,7 @@ def test_access_boundaries_and_safety_handoff(signed_in, monkeypatch):
     model.assert_not_awaited()
     assert coach.post("/logout", data={"csrf": "invalid"}).status_code == 403
     assert "Спортсмены" in coach.get("/").text
-    assert coach.post("/logout").url.path == "/login"
+    assert coach.post("/logout", data={"confirm": "yes"}).url.path == "/login"
     assert coach.get(profile, follow_redirects=False).status_code == 303
     login = coach.post("/login", data={"login": "coach-test", "password": "test-coach-passphrase"})
     assert "Тестовый спортсмен" in login.text
@@ -169,7 +169,7 @@ def test_journal_csv_scopes_rows_and_keeps_spreadsheet_text(signed_in):
         "day": today.isoformat(), "title": "Силовая", "status": "Выполнено",
         "rpe": 7, "notes": "=1+1\nМногословная заметка",
     })
-    coach.post("/athletes", data={"name": "Другой", "sport": "Ходьба", "goal": "Форма"})
+    coach.post("/athletes", data={"name": "Другой спортсмен", "sport": "Ходьба", "goal": "Форма"})
     assert athlete.get("/athletes/2/journal.csv").status_code == 404
     download = athlete.get(f"{profile}/journal.csv")
     assert download.status_code == 200
@@ -199,7 +199,7 @@ def test_new_coaches_register_and_only_access_their_own_team(signed_in, monkeypa
             assert other.get(f"{profile}?tab={tab}").status_code == 404
         assert other.get(f"{profile}/journal.csv").status_code == 404
         for route, data in (
-            ("/profile", {"name": "Изменён", "sport": "Бег", "goal": "Другая цель"}),
+            ("/profile", {"name": "Изменён спортсмен", "sport": "Бег", "goal": "Другая цель"}),
             ("/invite", {}),
             ("/workouts", {"day": today.isoformat(), "title": "Чужая правка", "minutes": 30}),
             ("/workouts/1", {"day": today.isoformat(), "title": "Чужая правка", "minutes": 30}),
@@ -219,7 +219,7 @@ def test_new_coaches_register_and_only_access_their_own_team(signed_in, monkeypa
 
 def test_role_selection_and_invite_retry(signed_in):
     coach, athlete, profile, today = signed_in
-    athlete.post("/logout")
+    athlete.post("/logout", data={"confirm": "yes"})
     coach_login = athlete.get("/login?role=coach")
     assert 'aria-label="Выбор роли"' in coach_login.text
     assert "Зарегистрироваться тренером" in coach_login.text
@@ -240,12 +240,12 @@ def test_role_selection_and_invite_retry(signed_in):
     code = re.search(r'id="invite-code" readonly value="([^"]+)"', invitation.text).group(1)
     with BrowserClient(product.app, base_url="http://localhost") as newcomer:
         taken = newcomer.post("/activate", data={
-            "code": code, "login": "coach-test", "password": "new-athlete-passphrase",
+            "name": "Новый спортсмен", "code": code, "login": "coach-test", "password": "new-athlete-passphrase",
         })
         assert taken.status_code == 409
         assert 'aria-label="Аккаунт спортсмена"' in taken.text
         accepted = newcomer.post("/activate", data={
-            "code": code, "login": "new-athlete", "password": "new-athlete-passphrase",
+            "name": "Новый спортсмен", "code": code, "login": "new-athlete", "password": "new-athlete-passphrase",
         })
         assert accepted.status_code == 200 and "Новый спортсмен" in accepted.text
         assert accepted.url.path == created.url.path
@@ -347,3 +347,67 @@ def test_parallel_approvals_insert_a_generated_week_once(signed_in,monkeypatch):
         assert list(pool.map(approve,range(2)))==[200,200]
     with store.connection() as db:
         assert db.execute('SELECT COUNT(*) AS count FROM workouts WHERE athlete_id=1').fetchone()['count']==3
+
+
+def test_exit_requires_confirmation_and_cancel_keeps_session(signed_in):
+    coach,athlete,profile,today=signed_in
+    for client in (coach,athlete):
+        token=client.cookies.get(product.COOKIE)
+        page=client.get('/logout')
+        assert page.status_code==200 and 'Выйти из аккаунта?' in page.text
+        assert client.cookies.get(product.COOKIE)==token
+        unconfirmed=client.post('/logout')
+        assert unconfirmed.status_code==200 and 'Да, выйти' in unconfirmed.text
+        assert client.cookies.get(product.COOKIE)==token
+        assert client.get(profile).status_code==200
+        assert client.post('/logout',data={'confirm':'yes'}).url.path=='/login'
+        assert not client.cookies.get(product.COOKIE)
+
+
+def test_full_names_are_validated_and_profile_can_be_updated(signed_in):
+    coach,athlete,profile,today=signed_in
+    invalid=coach.post('/athletes',data={'name':'Алина','sport':'Бег','goal':'5 км'})
+    assert invalid.status_code==422 and 'фамилию и имя' in invalid.text
+    assert coach.get('/athletes/new').status_code==200
+    assert athlete.get('/athletes/new').status_code==403
+    assert athlete.get('/profile').status_code==403
+    response=coach.post('/profile',data={'name':'  Митцева   Дарья  '})
+    assert response.status_code==200 and 'Митцева Дарья' in response.text
+    assert 'ФИО тренера' in response.text
+    with store.connection() as db:
+        assert db.execute('SELECT name FROM accounts WHERE id=1').fetchone()['name']=='Митцева Дарья'
+    data={'name':'Смирнова Алина Сергеевна','sport':'Бег','goal':'5 км'}
+    assert coach.post(profile+'/profile',data=data).status_code==200
+    with store.connection() as db:
+        assert db.execute('SELECT name FROM accounts WHERE athlete_id=1').fetchone()['name']==data['name']
+    assert data['name'] in athlete.get(profile).text
+
+
+def test_dashboard_counts_only_fresh_drafts_and_owned_workouts(signed_in,monkeypatch):
+    coach,athlete,profile,today=signed_in
+    model=AsyncMock(return_value=Assessment(summary='Сохранить лёгкую неделю.',needs_review=False,questions=[],adjustments=[],
+        signals=[Observation(observation='Есть запись о тренировке.',dates=[today])]))
+    monkeypatch.setattr(coach_agent,'request_draft',model)
+    coach.post(profile+'/analysis')
+    page=coach.get('/')
+    assert page.context['summary']=={'athletes':1,'today_sessions':0,'today_checkins':1,'pending_drafts':1}
+    assert 'Проверить черновик ИИ' in page.text and 'Интервалы' in page.text
+    with BrowserClient(product.app,base_url='http://localhost') as other:
+        other.post('/register',data={'name':'Петров Иван','login':'private-coach','password':'private-coach-passphrase'})
+        foreign=other.post('/athletes',data={'name':'Секретный Спортсмен','sport':'Бег','goal':'Форма'}).url.path
+        other.post(foreign+'/workouts',data={'day':today.isoformat(),'title':'Чужая тренировка','minutes':20})
+    page=coach.get('/')
+    assert 'Секретный Спортсмен' not in page.text and 'Чужая тренировка' not in page.text
+    assert page.context['summary']['athletes']==1
+    athlete.post(profile+'/checkins',data={'day':today.isoformat(),'fatigue':6,'sleep_quality':7})
+    page=coach.get('/')
+    assert page.context['summary']['pending_drafts']==0 and 'Обновить анализ' in page.text
+
+
+def test_empty_dashboard_has_a_clear_first_step(tmp_path):
+    with BrowserClient(product.app,base_url='http://localhost') as client:
+        client.post('/register',data={'name':'Иванова Анна','login':'empty-coach','password':'empty-coach-passphrase'})
+        page=client.get('/')
+        assert 'Добавить первого спортсмена' in page.text and 'href="/athletes/new"' in page.text
+        assert 'id="add-athlete"' not in page.text
+        assert 'Нет участников' not in page.text

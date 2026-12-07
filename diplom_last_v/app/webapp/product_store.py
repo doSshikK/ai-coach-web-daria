@@ -241,3 +241,74 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
 def fingerprint(week: dict) -> str:
     encoded = json.dumps(week, ensure_ascii=False, sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
+    """Сводка и следующие действия только по собственной команде тренера."""
+    today = end.isoformat()
+    athletes = db.execute(
+        """SELECT a.*, EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active,
+                  c.date AS last_checkin, c.fatigue, c.sleep_quality, c.pain,
+                  c.date >= %s AND (c.pain <> '' OR c.fatigue >= a.fatigue_limit
+                                   OR c.sleep_quality <= a.sleep_limit) AS needs_attention
+           FROM athletes a LEFT JOIN checkins c ON c.athlete_id = a.id
+                AND c.date = (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id)
+           WHERE a.coach_account_id = %s
+           ORDER BY needs_attention DESC NULLS LAST, lower(a.name), a.id""",
+        ((end - timedelta(days=6)).isoformat(), coach_id),
+    ).fetchall()
+    latest = {row["athlete_id"]: row for row in db.execute(
+        """SELECT DISTINCT ON (n.athlete_id) n.athlete_id, n.id, n.review, n.snapshot_hash,
+                  n.result->>'status' AS status
+           FROM analyses n JOIN athletes a ON a.id = n.athlete_id
+           WHERE a.coach_account_id = %s ORDER BY n.athlete_id, n.id DESC""", (coach_id,),
+    )}
+    sessions = db.execute(
+        """SELECT w.id, w.athlete_id, w.date, w.title, w.minutes, a.name, l.status
+           FROM workouts w JOIN athletes a ON a.id = w.athlete_id
+           LEFT JOIN workout_logs l ON l.workout_id = w.id
+           WHERE a.coach_account_id = %s AND w.date BETWEEN %s AND %s
+           ORDER BY w.date, lower(a.name), w.id""",
+        (coach_id, today, (end + timedelta(days=7)).isoformat()),
+    ).fetchall()
+    next_sessions = {}
+    for session in sessions:
+        if not session["status"]:
+            next_sessions.setdefault(session["athlete_id"], session)
+    tasks = []
+    pending = 0
+    for athlete in athletes:
+        athlete["next_session"] = next_sessions.get(athlete["id"])
+        analysis = latest.get(athlete["id"])
+        fresh = False
+        if analysis and analysis["review"] == "pending":
+            fresh = analysis["snapshot_hash"] == fingerprint(snapshot(db, athlete, end))
+        athlete["pending_draft"] = bool(fresh and analysis["status"] == "draft_ready") if analysis else False
+        pending += int(athlete["pending_draft"])
+        base = f"/athletes/{athlete['id']}"
+        task = None
+        if athlete["needs_attention"]:
+            task = ("Проверить самочувствие",
+                    f"Усталость {athlete['fatigue']}/10 · сон {athlete['sleep_quality']}/10",
+                    base + "?tab=journal", "warning")
+        elif athlete["pending_draft"]:
+            task = ("Проверить черновик ИИ", "План ждёт вашего решения", base + "?tab=analysis", "positive")
+        elif analysis and analysis["review"] == "pending" and not fresh:
+            task = ("Обновить анализ", "Данные или период разбора изменились", base + "?tab=analysis", "neutral")
+        elif analysis and analysis["review"] == "pending" and analysis["status"] == "review_required":
+            task = ("Проверить заметки", "Агент передал решение тренеру", base + "?tab=analysis", "warning")
+        elif not athlete["active"]:
+            task = ("Пригласить спортсмена", "Кабинет ещё не активирован", base, "neutral")
+        elif not athlete["next_session"]:
+            task = ("Подготовить план", "На ближайшие дни нет занятий", base + "?tab=analysis", "neutral")
+        elif athlete["last_checkin"] != today:
+            task = ("Посмотреть журнал", "Сегодня ещё нет отметки самочувствия", base + "?tab=journal", "neutral")
+        if task:
+            tasks.append({"name": athlete["name"], "title": task[0], "detail": task[1], "url": task[2], "tone": task[3]})
+    return {
+        "athletes": athletes, "tasks": tasks, "upcoming": sessions[:8], "upcoming_total": len(sessions),
+        "summary": {
+            "athletes": len(athletes), "today_sessions": sum(s["date"] == today for s in sessions),
+            "today_checkins": sum(a["last_checkin"] == today for a in athletes), "pending_drafts": pending,
+        },
+    }

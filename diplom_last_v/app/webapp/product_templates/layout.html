@@ -16,7 +16,10 @@
     <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AI<span class="brand-accent">Coach</span></span></a>
     <nav class="side-nav" aria-label="Разделы">
       {% if account.role == 'coach' %}
-        <a href="/" {% if not athlete %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Команда</a>
+        <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Обзор</a>
+        <a href="/#team"><span class="nav-glyph" aria-hidden="true">♧</span>Спортсмены</a>
+        <a href="/athletes/new" {% if request.url.path == '/athletes/new' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">＋</span>Добавить спортсмена</a>
+        <a href="/profile" {% if request.url.path == '/profile' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◯</span>Мой профиль</a>
         {% if athlete %}<a class="selected-athlete" href="/athletes/{{ athlete.id }}" aria-current="page"><span class="nav-glyph" aria-hidden="true">↳</span><span>{{ athlete.name }}</span></a>{% endif %}
       {% else %}
         <a href="/athletes/{{ account.athlete_id }}" {% if tab == 'overview' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Мой кабинет</a>
@@ -25,12 +28,11 @@
       {% endif %}
     </nav>
     <div class="sidebar-account">
-      <span class="side-avatar" aria-hidden="true">{{ account.name[0]|upper }}</span>
-      <div><strong>{{ account.name }}</strong><span>{{ 'Кабинет тренера' if account.role == 'coach' else 'Кабинет спортсмена' }}</span></div>
-      <form action="/logout" method="post">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="logout" type="submit" aria-label="Выйти" title="Выйти">↗</button>
-      </form>
+      <a class="account-identity" href="{{ '/profile' if account.role == 'coach' else '/athletes/' ~ account.athlete_id }}" title="{{ account.name }}">
+        <span class="side-avatar" aria-hidden="true">{{ account.name[0]|upper }}</span>
+        <div class="account-copy"><strong>{{ account.name }}</strong><span>{{ 'Кабинет тренера' if account.role == 'coach' else 'Кабинет спортсмена' }}</span></div>
+      </a>
+      <a class="logout" href="/logout" data-logout>Выйти</a>
     </div>
   </aside>
   {% else %}
@@ -44,5 +46,10 @@
     {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% if account %}
+  <dialog class="logout-dialog" id="logout-dialog" aria-labelledby="logout-heading">
+    <div class="logout-dialog-content"><span class="empty-symbol" aria-hidden="true">◫</span><h2 id="logout-heading">Выйти из аккаунта?</h2><p>{{ account.name }}</p><p class="help">Для возвращения понадобятся логин и пароль.</p><div class="actions"><button class="button secondary" type="button" data-cancel-logout autofocus>Остаться</button><form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="yes"><button class="button primary" type="submit">Да, выйти</button></form></div></div>
+  </dialog>
+  {% endif %}
 </body>
 </html>

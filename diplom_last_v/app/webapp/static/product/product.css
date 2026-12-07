@@ -452,3 +452,147 @@ fieldset .help { margin-top: 8px; }
 .signal-evidence summary { cursor:pointer; }
 .signal-evidence p { margin:8px 0; }
 @media (max-width:700px) { .ai-plan-banner { align-items:stretch; flex-direction:column; } }
+
+/* Рабочий кабинет тренера */
+.coach-hero { display:flex; align-items:center; justify-content:space-between; gap:28px; padding:32px; border-radius:20px; margin-bottom:22px; color:#f8fff3; background:linear-gradient(90deg,#17392a 5%,#17392ae8 52%,#17392a6e),url('/static/runner.jpg') center 40%/cover; }
+.coach-hero h1 { font-size:clamp(2rem,3.8vw,2.85rem); max-width:540px; }
+.coach-hero p:last-child { color:#e0eade; max-width:490px; margin-top:12px; line-height:1.55; }
+.coach-hero .hero-label { font-size:.875rem; color:#d5e8ca; margin-bottom:12px; }
+.coach-hero>.button { flex-shrink:0; background:var(--lime); color:#193829; border-color:var(--lime); min-height:48px; }
+.coach-hero>.button:hover { background:#e6ffba; }
+.coach-stats { grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:24px; }
+.coach-stats .stat { color:inherit; text-decoration:none; padding:20px; gap:12px; border-radius:15px; transition:border-color .15s,transform .15s; }
+.coach-stats .stat:hover { border-color:#84a180; transform:translateY(-2px); }
+.coach-stats .stat>span { font-size:.875rem; font-weight:600; }
+.coach-stats .stat strong { font-size:2.1rem; }
+.coach-stats .stat em { font-size:1rem; color:var(--muted); font-style:normal; letter-spacing:0; font-weight:500; }
+.coach-stats small { font-size:.8125rem; }
+.coach-stats .featured-stat { background:#e3efda; border-color:#d1dfc7; }
+.coach-work-grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:24px; }
+.dashboard-panel { min-width:0; border-radius:16px; }
+.eyebrow { font-size:.8125rem; font-weight:650; color:var(--muted); margin-bottom:6px; }
+.heading-count { color:var(--muted); margin-left:5px; font-size:.9rem; font-weight:500; }
+.dashboard-panel .section-head,.roster-panel>.section-head { padding:23px 24px 18px; align-items:center; }
+.task-list,.schedule-list,.coach-roster { list-style:none; padding:0; }
+.task-list { padding:0 24px 12px; }
+.task-list li+li,.schedule-list li+li { border-top:1px solid var(--line); }
+.task-list a { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:12px; align-items:center; padding:16px 0; color:inherit; text-decoration:none; }
+.task-list a:hover strong { color:var(--primary); text-decoration:underline; text-underline-offset:3px; }
+.task-list a>span:nth-child(2) { display:grid; gap:5px; min-width:0; overflow-wrap:anywhere; }
+.task-list strong { font-size:.95rem; }
+.task-list a>span:nth-child(2)>span { font-size:.875rem; color:var(--muted); }
+.task-list small { font-size:.8125rem; }
+.task-icon { display:grid; place-items:center; width:32px; height:36px; border-radius:9px; color:#496252; background:#eef2e9; }
+.task-icon.warning { color:#9a4a2d; background:#fbe9da; }
+.task-icon.positive { color:#2b5b39; background:#e4efd7; }
+.task-action { font-size:.8125rem; color:var(--primary); font-weight:650; }
+.schedule-list { padding:0 24px 12px; }
+.schedule-list li { display:grid; grid-template-columns:72px minmax(0,1fr) auto; align-items:center; gap:12px; padding:17px 0; }
+.schedule-date { color:var(--muted); font-size:.875rem; font-weight:550; }
+.schedule-date.is-today { color:var(--primary); font-weight:750; }
+.schedule-list li>div { display:grid; gap:6px; min-width:0; }
+.schedule-list a { color:var(--ink); text-decoration:none; font-weight:650; font-size:.95rem; overflow-wrap:anywhere; }
+.schedule-list a:hover { text-decoration:underline; }
+.schedule-list li>div>span { color:var(--muted); font-size:.8125rem; overflow-wrap:anywhere; }
+.schedule-list .badge { font-size:.8125rem; }
+.panel-footnote { color:var(--muted); padding:0 24px 20px; font-size:.8125rem; line-height:1.5; }
+.dashboard-empty { padding:24px 30px 35px; text-align:center; }
+.empty-symbol { width:48px; height:48px; display:grid; place-items:center; border-radius:14px; background:#eaf2e3; color:var(--primary); font-size:1.5rem; margin:0 auto 16px; }
+.dashboard-empty h3 { font-size:1.05rem; }
+.dashboard-empty p { font-size:.9rem; line-height:1.6; color:var(--muted); margin:10px auto 16px; max-width:340px; }
+.roster-panel { border-radius:16px; }
+.coach-roster { padding:0 24px 10px; }
+.coach-roster>li { display:grid; grid-template-columns:minmax(0,2fr) minmax(135px,1fr) minmax(130px,1fr) auto; gap:20px; align-items:center; padding:20px 0; border-top:1px solid var(--line); }
+.roster-identity { display:flex; align-items:center; gap:12px; min-width:0; }
+.roster-identity .person-avatar { flex-shrink:0; }
+.roster-identity>div,.roster-wellbeing,.roster-next { min-width:0; display:grid; gap:7px; }
+.roster-identity a { font-size:.95rem; color:var(--ink); font-weight:700; text-decoration:none; overflow-wrap:anywhere; }
+.roster-identity a:hover { text-decoration:underline; }
+.roster-identity div>span { font-size:.8125rem; color:var(--muted); overflow-wrap:anywhere; line-height:1.5; }
+.roster-wellbeing .badge { font-size:.8125rem; }
+.roster-wellbeing small,.roster-next small { font-size:.8125rem; }
+.roster-next>span { font-size:.875rem; overflow-wrap:anywhere; line-height:1.5; }
+.roster-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.roster-actions a { display:block; padding:9px 10px; font-size:.875rem; font-weight:650; border:1px solid var(--line); border-radius:8px; color:var(--primary); text-decoration:none; white-space:nowrap; }
+.roster-actions a:hover { background:var(--soft); }
+.team-filters { padding-inline:24px; padding-bottom:18px; }
+.filter-toggle { font-size:.875rem; }
+.onboarding-empty { text-align:center; padding:30px 24px 40px; }
+.onboarding-empty h2 { font-size:1.5rem; }
+.onboarding-empty>p { max-width:510px; margin:14px auto 24px; color:var(--muted); line-height:1.65; }
+.onboarding-steps { display:flex; justify-content:center; flex-wrap:wrap; gap:10px; margin-top:30px; }
+.onboarding-steps span { background:#f0f4eb; border-radius:9px; padding:10px 15px; font-size:.875rem; color:#52644f; }
+.page-heading { margin:20px 0 28px; }
+.page-heading h1 { font-size:clamp(1.9rem,4vw,2.5rem); }
+.page-heading>p:last-child { margin-top:14px; color:var(--muted); max-width:650px; line-height:1.6; }
+.create-athlete-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(260px,.8fr); gap:24px; align-items:start; max-width:1050px; }
+.create-athlete-grid .form-panel { padding:28px; }
+.create-athlete-grid .help,.profile-form .help { font-size:.875rem; }
+.onboarding-guide { padding:28px; background:#eaf1e4; }
+.onboarding-guide ol { padding-left:20px; margin-top:22px; display:grid; gap:24px; }
+.onboarding-guide li { padding-left:6px; }
+.onboarding-guide p { color:var(--muted); line-height:1.6; font-size:.9rem; margin-top:8px; }
+.profile-form { max-width:620px; padding:28px; }
+.side-nav a { font-size:.875rem; }
+.sidebar-account { display:flex; flex-direction:column; gap:14px; }
+.account-identity { display:grid; grid-template-columns:32px minmax(0,1fr); align-items:center; gap:10px; color:inherit; text-decoration:none; min-width:0; }
+.sidebar-account .account-copy { display:grid; min-width:0; gap:5px; }
+.sidebar-account .account-copy strong { font-size:.875rem; }
+.sidebar-account .account-copy span { font-size:.8125rem; }
+.sidebar-account a.logout { width:auto; height:auto; min-height:40px; display:grid; place-items:center; text-decoration:none; padding:8px 14px; border:1px solid #405746; border-radius:8px; font-size:.875rem; color:#d8e6d9; }
+.sidebar-account a.logout:hover { color:white; background:#2b4436; }
+.logout-dialog { padding:0; width:min(440px,calc(100% - 32px)); max-height:calc(100dvh - 40px); border:1px solid var(--line); border-radius:20px; color:var(--ink); box-shadow:0 24px 80px #06120d40; }
+.logout-dialog::backdrop { background:#10251caa; backdrop-filter:blur(4px); }
+.logout-dialog-content { padding:30px; text-align:center; }
+.logout-dialog h2 { font-size:1.5rem; }
+.logout-dialog p { margin-top:13px; overflow-wrap:anywhere; }
+.logout-dialog .help { font-size:.875rem; line-height:1.6; }
+.logout-dialog .actions,.logout-page .actions { margin-top:25px; display:flex; gap:10px; }
+.logout-dialog .actions>*,.logout-page .actions>* { flex:1; }
+.logout-dialog .actions button,.logout-page .actions button { width:100%; }
+.logout-page { margin-top:40px; text-align:center; padding:32px; }
+.logout-page h1 { font-size:1.8rem; }
+.logout-page p { margin-top:14px; }
+@media (max-width:1180px) {
+  .coach-roster>li { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:15px; }
+  .roster-wellbeing { justify-items:end; }
+  .roster-next { padding-left:53px; }
+  .roster-actions { justify-content:flex-end; }
+}
+@media (max-width:960px) {
+  .sidebar-account { flex-direction:row; width:auto; gap:12px; }
+  .account-copy { max-width:170px; }
+  .sidebar-account a.logout { min-height:36px; }
+  .coach-hero { padding:28px; }
+}
+@media (max-width:760px) {
+  .coach-hero { flex-direction:column; align-items:stretch; padding:26px; gap:24px; }
+  .coach-hero .button { align-self:start; }
+  .coach-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .coach-stats .stat { padding:17px; }
+  .coach-work-grid,.create-athlete-grid { grid-template-columns:1fr; gap:16px; }
+}
+@media (max-width:510px) {
+  .sidebar-account .account-copy { display:none; }
+  .sidebar-account { margin-left:auto; }
+  .side-nav { flex-wrap:nowrap; overflow-x:auto; }
+  .side-nav a { flex-shrink:0; font-size:.875rem; }
+  .coach-hero { padding:23px; border-radius:16px; }
+  .coach-hero>.button { width:100%; align-self:stretch; }
+  .coach-stats .stat { padding:15px 12px; }
+  .coach-stats .stat>span { font-size:.875rem; }
+  .coach-stats small { font-size:.75rem; }
+  .dashboard-panel .section-head,.roster-panel>.section-head { padding:20px 18px 16px; gap:12px; flex-wrap:wrap; }
+  .task-list,.schedule-list,.coach-roster { padding-inline:18px; }
+  .task-list a { grid-template-columns:28px minmax(0,1fr); }
+  .task-action { display:none; }
+  .schedule-list li { grid-template-columns:62px minmax(0,1fr); gap:10px; }
+  .schedule-list li>.badge { grid-column:2; }
+  .coach-roster>li { grid-template-columns:1fr; gap:13px; }
+  .roster-wellbeing { justify-items:start; padding-left:53px; }
+  .roster-next { padding-left:53px; }
+  .roster-actions { justify-content:flex-start; padding-left:53px; }
+  .team-filters { padding-inline:18px; }
+  .create-athlete-grid .form-panel,.onboarding-guide,.profile-form { padding:21px; }
+  .logout-dialog-content { padding:25px 20px; }
+}

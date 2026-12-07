@@ -75,3 +75,20 @@ if (rosterFilter) {
   search.addEventListener("input", filterRoster);
   attention.addEventListener("change", filterRoster);
 }
+
+const logoutDialog = document.getElementById("logout-dialog");
+if (logoutDialog && typeof logoutDialog.showModal === "function") {
+  let logoutTrigger;
+  for (const link of document.querySelectorAll("[data-logout]")) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      logoutTrigger = link;
+      logoutDialog.showModal();
+    });
+  }
+  logoutDialog.querySelector("[data-cancel-logout]").addEventListener("click", () => logoutDialog.close());
+  logoutDialog.addEventListener("click", (event) => {
+    if (event.target === logoutDialog) logoutDialog.close();
+  });
+  logoutDialog.addEventListener("close", () => logoutTrigger?.focus());
+}

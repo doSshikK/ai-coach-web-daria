@@ -28,8 +28,8 @@
     <form method="post" action="/{{ mode }}" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if mode == 'login' %}<input type="hidden" name="role" value="{{ role }}">{% endif %}
-      {% if mode == 'register' %}<label>Ваше имя<input name="name" value="{{ values.get('name', '') }}" autocomplete="name" required maxlength="80" autofocus></label>{% endif %}
-      {% if mode == 'activate' %}<label>Код приглашения<input name="code" autocomplete="off" spellcheck="false" required minlength="12" maxlength="80" autofocus></label>{% endif %}
+      {% if mode != 'login' %}<label>{{ 'ФИО тренера' if mode == 'register' else 'ФИО спортсмена' }}<input name="name" value="{{ values.get('name', '') }}" placeholder="Иванова Анна Сергеевна" autocomplete="name" required maxlength="150" pattern="\S+(\s+\S+)+" title="Фамилия и имя, отчество — при наличии" autofocus></label><small>Фамилия и имя обязательны. Отчество — при наличии.</small>{% endif %}
+      {% if mode == 'activate' %}<label>Код приглашения<input name="code" autocomplete="off" spellcheck="false" required minlength="12" maxlength="80"></label>{% endif %}
       <label>Логин<input name="login" value="{{ values.get('login', '') }}" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[a-zA-Z0-9_.\-]+" required minlength="3" maxlength="40" {% if mode == 'login' %}autofocus{% endif %}></label>
       {% if mode != 'login' %}<small>Латинские буквы, цифры, точка, дефис или подчёркивание.</small>{% endif %}
       <label>Пароль<input type="password" name="password" autocomplete="{{ 'current-password' if mode == 'login' else 'new-password' }}" required minlength="10" maxlength="128"></label>

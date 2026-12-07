@@ -1,57 +1,51 @@
 {% extends "layout.html" %}
-{% from "forms.html" import profile_fields %}
-{% block title %}Команда · AI Coach{% endblock %}
+{% block title %}Кабинет тренера · AI Coach{% endblock %}
 {% block content %}
-<section class="team-hero">
-  <div class="hero-content">
-    <p class="hero-label"><span aria-hidden="true"></span> Кабинет тренера</p>
-    <h1>Спортсмены</h1>
-    <p>Планы, самочувствие и прогресс команды.</p>
-    <a class="button primary" href="#add-athlete"><span aria-hidden="true">＋</span> Добавить спортсмена</a>
-  </div>
+<section class="coach-hero">
+  <div><p class="hero-label">Кабинет тренера · {{ today_label }}</p><h1>Команда под контролем</h1><p>Самочувствие, планы и решения — всё, с чего начинается рабочий день.</p></div>
+  <a class="button primary" href="/athletes/new">＋ Добавить спортсмена</a>
 </section>
-<div class="stat-grid team-stats" aria-label="Состояние команды">
-  <div class="stat"><span class="stat-symbol" aria-hidden="true">◫</span><span>В команде</span><strong>{{ athletes|length }}</strong></div>
-  <div class="stat"><span class="stat-symbol green" aria-hidden="true">✓</span><span>Опросов сегодня</span><strong>{{ athletes|selectattr('last_checkin', 'equalto', today)|list|length }}</strong></div>
-  <div class="stat"><span class="stat-symbol amber" aria-hidden="true">!</span><span>Требуют внимания</span><strong>{{ athletes|selectattr('needs_attention')|list|length }}</strong></div>
+<div class="stat-grid coach-stats" aria-label="Состояние команды">
+  <a class="stat" href="#team"><span>Спортсмены в команде</span><strong>{{ summary.athletes }}</strong><small>Карточки и личные кабинеты</small></a>
+  <a class="stat" href="{{ '#schedule' if athletes else '#team' }}"><span>Тренировки сегодня</span><strong>{{ summary.today_sessions }}</strong><small>По расписанию команды</small></a>
+  <a class="stat" href="#team"><span>Опросы сегодня</span><strong>{{ summary.today_checkins }}<em> / {{ summary.athletes }}</em></strong><small>Отметки самочувствия</small></a>
+  <a class="stat featured-stat" href="{{ '#coach-tasks' if athletes else '#team' }}"><span>Черновики ИИ</span><strong>{{ summary.pending_drafts }}</strong><small>Ожидают вашего решения</small></a>
 </div>
-<div class="work-grid team-grid">
-  <section class="panel" aria-labelledby="team-heading">
-    <div class="section-head"><h2 id="team-heading">Команда</h2></div>
-    {% if athletes %}
-    <div class="team-filters" data-roster-filter hidden>
-      <label class="search-field"><span class="visually-hidden">Поиск спортсменов</span><input type="search" placeholder="Поиск по имени или виду спорта" data-roster-search></label>
-      <label class="filter-toggle"><input type="checkbox" data-roster-attention> Требуют внимания</label>
-    </div>
-    <ul class="people-list">
-      {% for athlete in athletes %}
-      <li data-roster-member data-search="{{ athlete.name }} {{ athlete.sport }}" data-attention="{{ 1 if athlete.needs_attention else 0 }}">
-        <a class="person" href="/athletes/{{ athlete.id }}">
-          <span class="person-avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span>
-          <span class="person-main"><strong>{{ athlete.name }}</strong><span>{{ athlete.sport }} · {{ athlete.goal }}</span></span>
-          <span class="person-meta">
-            {% if athlete.needs_attention %}
-              <span class="badge warning">Проверить самочувствие</span>
-            {% else %}
-              <span class="badge {{ 'positive' if athlete.active else 'neutral' }}">{{ 'Кабинет активен' if athlete.active else 'Ожидает активации' }}</span>
-            {% endif %}
-            <span>{{ 'Опрос от ' ~ (athlete.last_checkin|day) if athlete.last_checkin else 'Опросов пока нет' }}</span>
-          </span>
-          <span class="arrow" aria-hidden="true">↗</span>
-        </a>
-      </li>
-      {% endfor %}
-    </ul>
-    <p class="empty-state" data-roster-empty role="status" hidden>Спортсменов с такими условиями поиска нет.</p>
-    {% else %}<p class="empty-state">Добавьте первого спортсмена, чтобы составить план и выдать приглашение в его кабинет.</p>{% endif %}
+{% if athletes %}
+<div class="coach-work-grid">
+  <section class="panel dashboard-panel" id="coach-tasks" aria-labelledby="tasks-heading">
+    <div class="section-head"><div><p class="eyebrow">Следующий шаг</p><h2 id="tasks-heading">Требует внимания</h2></div><span class="badge {{ 'warning' if tasks else 'positive' }}">{{ tasks|length }}</span></div>
+    {% if tasks %}<ul class="task-list">
+      {% for task in tasks[:6] %}<li><a href="{{ task.url }}"><span class="task-icon {{ task.tone }}" aria-hidden="true">{{ '!' if task.tone == 'warning' else '✦' if task.tone == 'positive' else '◫' }}</span><span><strong>{{ task.title }}</strong><span>{{ task.name }}</span><small>{{ task.detail }}</small></span><span class="task-action">Открыть</span></a></li>{% endfor %}
+    </ul>{% if tasks|length > 6 %}<p class="panel-footnote">Показано 6 из {{ tasks|length }} задач. Все спортсмены доступны ниже.</p>{% endif %}
+    {% else %}<div class="dashboard-empty"><span class="empty-symbol" aria-hidden="true">✓</span><h3>На сегодня всё спокойно</h3><p>Новые отчёты и черновики появятся здесь, когда потребуется ваше решение.</p></div>{% endif %}
   </section>
-  <section id="add-athlete" class="panel form-panel">
-    <h2>Добавить спортсмена</h2>
-    <form class="stack" method="post" action="/athletes">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      {{ profile_fields() }}
-      <button class="button primary" type="submit">Создать карточку</button>
-    </form>
+  <section class="panel dashboard-panel" id="schedule" aria-labelledby="schedule-heading">
+    <div class="section-head"><div><p class="eyebrow">Сегодня и ближайшая неделя</p><h2 id="schedule-heading">Расписание команды</h2></div><span class="badge neutral">Занятий: {{ upcoming_total }}</span></div>
+    {% if upcoming %}<ul class="schedule-list">
+      {% for session in upcoming %}<li><time datetime="{{ session.date }}" class="schedule-date {{ 'is-today' if session.date == today else '' }}">{{ 'Сегодня' if session.date == today else session.date|day }}</time><div><a href="/athletes/{{ session.athlete_id }}?tab=calendar">{{ session.title }}</a><span>{{ session.name }}</span></div><span class="badge {{ 'positive' if session.status == 'Выполнено' else 'neutral' }}">{{ session.status or (session.minutes|string ~ ' мин') }}</span></li>{% endfor %}
+    </ul>{% if upcoming_total > 8 %}<p class="panel-footnote">Первые 8 занятий. Полное расписание — в календарях спортсменов.</p>{% endif %}
+    {% else %}<div class="dashboard-empty"><span class="empty-symbol" aria-hidden="true">▦</span><h3>Впереди свободная неделя</h3><p>Откройте спортсмена и подготовьте план — самостоятельно или с ИИ.</p><a class="text-link" href="#team">Выбрать спортсмена</a></div>{% endif %}
   </section>
 </div>
+{% endif %}
+<section class="panel roster-panel" id="team" aria-labelledby="team-heading">
+  <div class="section-head"><div><p class="eyebrow">Ваши спортсмены</p><h2 id="team-heading">Команда <span class="heading-count">{{ athletes|length }}</span></h2></div>{% if athletes %}<a class="button secondary compact" href="/athletes/new">Добавить спортсмена</a>{% endif %}</div>
+  {% if athletes %}
+  <div class="team-filters" data-roster-filter hidden>
+    <label class="search-field"><span class="visually-hidden">Поиск спортсменов</span><input type="search" placeholder="Поиск по ФИО или виду спорта" data-roster-search></label>
+    <label class="filter-toggle"><input type="checkbox" data-roster-attention> Только требуют внимания</label>
+  </div>
+  <ul class="coach-roster">
+    {% for athlete in athletes %}<li data-roster-member data-search="{{ athlete.name }} {{ athlete.sport }}" data-attention="{{ 1 if athlete.needs_attention else 0 }}">
+      <div class="roster-identity"><span class="person-avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span><div><a href="/athletes/{{ athlete.id }}">{{ athlete.name }}</a><span>{{ athlete.sport }} · {{ athlete.goal }}</span></div></div>
+      <div class="roster-wellbeing"><span class="badge {{ 'warning' if athlete.needs_attention else 'positive' if athlete.active else 'neutral' }}">{{ 'Проверить самочувствие' if athlete.needs_attention else 'Кабинет активен' if athlete.active else 'Ожидает активации' }}</span><small>{{ 'Опрос: ' ~ (athlete.last_checkin|day) if athlete.last_checkin else 'Самочувствие ещё не отмечено' }}</small></div>
+      <div class="roster-next"><small>Ближайшее занятие</small><span>{{ (athlete.next_session.date|day) ~ ' · ' ~ athlete.next_session.title if athlete.next_session else 'Пока нет в плане' }}</span></div>
+      <nav class="roster-actions" aria-label="Действия: {{ athlete.name }}"><a href="/athletes/{{ athlete.id }}?tab=plan">План</a><a href="/athletes/{{ athlete.id }}?tab=analysis">ИИ-анализ{% if athlete.pending_draft %}<span class="visually-hidden"> · ждёт решения</span>{% endif %}</a></nav>
+    </li>{% endfor %}
+  </ul><p class="empty-state" data-roster-empty role="status" hidden>Спортсменов с такими условиями поиска нет.</p>
+  {% else %}
+  <div class="onboarding-empty"><span class="empty-symbol" aria-hidden="true">＋</span><h2>Начните с первого спортсмена</h2><p>Создайте карточку с целью и методикой, выдайте приглашение и собирайте отчёты в одном кабинете.</p><a class="button primary" href="/athletes/new">Добавить первого спортсмена</a><div class="onboarding-steps"><span>Карточка и цель</span><span>Приглашение в кабинет</span><span>Журнал и план с ИИ</span></div></div>
+  {% endif %}
+</section>
 {% endblock %}

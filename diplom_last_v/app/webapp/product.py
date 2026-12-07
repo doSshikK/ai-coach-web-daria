@@ -11,6 +11,7 @@ import secrets
 import psycopg
 from psycopg.types.json import Jsonb
 import time
+import unicodedata
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
@@ -18,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core.weekly import ModelUnavailable
@@ -40,6 +41,7 @@ NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
+    "account_profile": "Профиль сохранён.",
     "plan": "План обновлён.",
     "removed": "Тренировка удалена из плана.",
     "journal": "Тренировка записана в журнал.",
@@ -122,6 +124,24 @@ Rating = Annotated[int, Field(ge=1, le=10)]
 Minutes = Annotated[int, Field(ge=1, le=600)]
 
 
+def full_name(value: str) -> str:
+    value = unicodedata.normalize("NFC", " ".join(value.split()))
+    if len(value.split()) < 2:
+        raise ValueError("Укажите фамилию и имя полностью. Отчество — при наличии.")
+    for part in value.split():
+        letters = part.replace("-", "").replace("'", "").replace("’", "")
+        if not letters or not all(char.isalpha() or unicodedata.category(char).startswith("M") for char in letters):
+            raise ValueError("В ФИО допустимы буквы, пробелы, дефисы и апострофы.")
+    return value
+
+
+FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150), AfterValidator(full_name)]
+
+
+class AccountProfileForm(BaseModel):
+    name: FullName
+
+
 class Credentials(BaseModel):
     login: Annotated[str, StringConstraints(
         strip_whitespace=True, to_lower=True, min_length=3, max_length=40, pattern=r"^[a-zA-Z0-9_.-]+$",
@@ -134,15 +154,16 @@ class LoginForm(Credentials):
 
 
 class RegistrationForm(Credentials):
-    name: Name
+    name: FullName
 
 
 class ActivationForm(Credentials):
+    name: FullName
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=80)]
 
 
 class ProfileForm(BaseModel):
-    name: Name
+    name: FullName
     sport: Name
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
     fatigue_limit: Rating = 8
@@ -243,7 +264,7 @@ def current_account(request: Request, db: DB) -> dict | None:
     if not token or len(token) > 128:
         return None
     return db.execute(
-        """SELECT a.id, a.name, a.role, a.athlete_id FROM access_sessions AS s
+        """SELECT a.id, a.name, a.role, a.athlete_id, a.login FROM access_sessions AS s
            JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = %s AND s.expires > %s""",
         (digest(token), int(time.time())),
     ).fetchone()
@@ -348,19 +369,23 @@ def home(request: Request, db: DB, account: Account):
         return redirect(profile_url(account["athlete_id"]), request.query_params.get("notice") if
                         request.query_params.get("notice") in NOTICES else None)
     today = store.today()
-    teammates = db.execute(
-        """SELECT a.id, a.name, a.sport, a.goal,
-                  EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active,
-                  c.date AS last_checkin,
-                  c.date >= %s AND (c.pain <> '' OR c.fatigue >= a.fatigue_limit
-                                   OR c.sleep_quality <= a.sleep_limit) AS needs_attention
-           FROM athletes AS a LEFT JOIN checkins AS c ON c.athlete_id = a.id
-                AND c.date = (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id)
-           WHERE a.coach_account_id = %s
-           ORDER BY needs_attention DESC NULLS LAST, lower(a.name), a.id""",
-        ((today - timedelta(days=6)).isoformat(), account["id"]),
-    ).fetchall()
-    return render(request, "team.html", account=account, athletes=teammates, today=today.isoformat())
+    dashboard = store.coach_dashboard(db, account["id"], today)
+    return render(request, "team.html", account=account, today=today.isoformat(),
+                  today_label=f"{WEEKDAYS[today.weekday()]}, {display_date(today.isoformat())}", **dashboard)
+
+
+@app.get("/profile")
+def coach_profile(request: Request, db: DB, account: Account):
+    require(account, "coach")
+    return render(request, "coach_profile.html", account=account)
+
+
+@app.post("/profile")
+def save_coach_profile(form: Annotated[AccountProfileForm, Form()], db: DB, account: Account):
+    require(account, "coach")
+    with store.write(db):
+        db.execute("UPDATE accounts SET name = %s WHERE id = %s", (form.name, account["id"]))
+    return redirect("/profile", "account_profile")
 
 
 @app.get("/setup")
@@ -410,8 +435,19 @@ def login(request: Request, form: Annotated[LoginForm, Form()], db: DB):
     return sign_in(request, db, account["id"])
 
 
+@app.get("/logout")
+def logout_confirmation(request: Request, account: Account):
+    if account is None:
+        return redirect("/login")
+    return render(request, "logout.html", account=account)
+
+
 @app.post("/logout")
-def logout(request: Request, db: DB):
+def logout(request: Request, db: DB, account: Account, confirm: Annotated[str, Form()] = ""):
+    if account is None:
+        return redirect("/login")
+    if confirm != "yes":
+        return render(request, "logout.html", account=account)
     with store.write(db):
         db.execute("DELETE FROM access_sessions WHERE token_hash = %s", (digest(request.cookies.get(COOKIE, "")),))
     response = redirect("/login")
@@ -437,18 +473,18 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
                 return render(
                     request, "auth.html", 400, mode="activate", role="athlete",
                     error="Код недействителен, истёк или уже использован. Попросите тренера выдать новый.",
-                    values={"login": form.login},
+                    values={"login": form.login, "name": form.name},
                 )
             account = db.execute(
                 """INSERT INTO accounts (login, password_hash, name, role, athlete_id)
                    VALUES (%s, %s, %s, 'athlete', %s) RETURNING id""",
-                (form.login, hashed, athlete["name"], athlete["id"]),
+                (form.login, hashed, form.name, athlete["id"]),
             ).fetchone()["id"]
-            db.execute("UPDATE athletes SET invite_hash = NULL, invite_expires = NULL WHERE id = %s", (athlete["id"],))
+            db.execute("UPDATE athletes SET name = %s, invite_hash = NULL, invite_expires = NULL WHERE id = %s", (form.name, athlete["id"]))
     except psycopg.IntegrityError:
         return render(
             request, "auth.html", 409, mode="activate", role="athlete",
-            error="Логин занят. Выберите другой.", values={"login": form.login},
+            error="Логин занят. Выберите другой.", values={"login": form.login, "name": form.name},
         )
     return sign_in(request, db, account, "activated")
 
@@ -465,6 +501,12 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes),
         ).fetchone()["id"]
     return redirect(profile_url(athlete_id), "profile")
+
+
+@app.get("/athletes/new")
+def new_athlete(request: Request, account: Account):
+    require(account, "coach")
+    return render(request, "new_athlete.html", account=account)
 
 
 @app.post("/athletes/{athlete_id}/profile")
