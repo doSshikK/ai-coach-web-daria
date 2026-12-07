@@ -1,51 +1,16 @@
 {% extends "layout.html" %}
-{% block title %}Кабинет тренера · AI Coach{% endblock %}
+{% block title %}Главная · AI Coach{% endblock %}
 {% block content %}
-<section class="coach-hero">
-  <div><p class="hero-label">Кабинет тренера · {{ today_label }}</p><h1>Команда под контролем</h1><p>Самочувствие, планы и решения — всё, с чего начинается рабочий день.</p></div>
-  <a class="button primary" href="/athletes/new">＋ Добавить спортсмена</a>
-</section>
-<div class="stat-grid coach-stats" aria-label="Состояние команды">
-  <a class="stat" href="#team"><span>Спортсмены в команде</span><strong>{{ summary.athletes }}</strong><small>Карточки и личные кабинеты</small></a>
-  <a class="stat" href="{{ '#schedule' if athletes else '#team' }}"><span>Тренировки сегодня</span><strong>{{ summary.today_sessions }}</strong><small>По расписанию команды</small></a>
-  <a class="stat" href="#team"><span>Опросы сегодня</span><strong>{{ summary.today_checkins }}<em> / {{ summary.athletes }}</em></strong><small>Отметки самочувствия</small></a>
-  <a class="stat featured-stat" href="{{ '#coach-tasks' if athletes else '#team' }}"><span>Черновики ИИ</span><strong>{{ summary.pending_drafts }}</strong><small>Ожидают вашего решения</small></a>
-</div>
+<header class="workspace-heading"><div><p class="eyebrow">{{ today_label }} · Кабинет тренера</p><h1>С чего начнём сегодня?</h1><p>Сначала проверьте задачи, затем откройте нужного спортсмена.</p></div><a class="button primary" href="/athletes/new">Добавить спортсмена</a></header>
+<div class="overview-counts" aria-label="Состояние команды"><a href="/athletes">Спортсмены: <strong>{{ summary.athletes }}</strong></a><a href="/schedule">Занятия сегодня: <strong>{{ summary.today_sessions }}</strong></a><a href="/athletes">Опросы: <strong>{{ summary.today_checkins }} / {{ summary.athletes }}</strong></a><a href="#coach-tasks">Ответы ИИ на проверку: <strong>{{ summary.pending_drafts }}</strong></a></div>
 {% if athletes %}
-<div class="coach-work-grid">
-  <section class="panel dashboard-panel" id="coach-tasks" aria-labelledby="tasks-heading">
-    <div class="section-head"><div><p class="eyebrow">Следующий шаг</p><h2 id="tasks-heading">Требует внимания</h2></div><span class="badge {{ 'warning' if tasks else 'positive' }}">{{ tasks|length }}</span></div>
-    {% if tasks %}<ul class="task-list">
-      {% for task in tasks[:6] %}<li><a href="{{ task.url }}"><span class="task-icon {{ task.tone }}" aria-hidden="true">{{ '!' if task.tone == 'warning' else '✦' if task.tone == 'positive' else '◫' }}</span><span><strong>{{ task.title }}</strong><span>{{ task.name }}</span><small>{{ task.detail }}</small></span><span class="task-action">Открыть</span></a></li>{% endfor %}
-    </ul>{% if tasks|length > 6 %}<p class="panel-footnote">Показано 6 из {{ tasks|length }} задач. Все спортсмены доступны ниже.</p>{% endif %}
-    {% else %}<div class="dashboard-empty"><span class="empty-symbol" aria-hidden="true">✓</span><h3>На сегодня всё спокойно</h3><p>Новые отчёты и черновики появятся здесь, когда потребуется ваше решение.</p></div>{% endif %}
-  </section>
-  <section class="panel dashboard-panel" id="schedule" aria-labelledby="schedule-heading">
-    <div class="section-head"><div><p class="eyebrow">Сегодня и ближайшая неделя</p><h2 id="schedule-heading">Расписание команды</h2></div><span class="badge neutral">Занятий: {{ upcoming_total }}</span></div>
-    {% if upcoming %}<ul class="schedule-list">
-      {% for session in upcoming %}<li><time datetime="{{ session.date }}" class="schedule-date {{ 'is-today' if session.date == today else '' }}">{{ 'Сегодня' if session.date == today else session.date|day }}</time><div><a href="/athletes/{{ session.athlete_id }}?tab=calendar">{{ session.title }}</a><span>{{ session.name }}</span></div><span class="badge {{ 'positive' if session.status == 'Выполнено' else 'neutral' }}">{{ session.status or (session.minutes|string ~ ' мин') }}</span></li>{% endfor %}
-    </ul>{% if upcoming_total > 8 %}<p class="panel-footnote">Первые 8 занятий. Полное расписание — в календарях спортсменов.</p>{% endif %}
-    {% else %}<div class="dashboard-empty"><span class="empty-symbol" aria-hidden="true">▦</span><h3>Впереди свободная неделя</h3><p>Откройте спортсмена и подготовьте план — самостоятельно или с ИИ.</p><a class="text-link" href="#team">Выбрать спортсмена</a></div>{% endif %}
-  </section>
+<div class="home-workspace">
+<section class="panel" id="coach-tasks" aria-labelledby="tasks-heading"><div class="section-head"><div><h2 id="tasks-heading">Ваши задачи</h2><p class="help">Начните с самочувствия, затем проверьте ответы ИИ.</p></div><span class="badge neutral">{{ tasks|length }}</span></div>
+{% if tasks %}<ul class="decision-list">{% for task in tasks %}<li><div class="task-heading"><span class="task-icon {{ task.tone }}" aria-hidden="true">{{ '!' if task.tone == 'warning' else '✦' if task.tone == 'positive' else '＋' }}</span><div><a class="athlete-link" href="/athletes/{{ task.athlete_id }}">{{ task.name }}</a><h3>{{ task.title }}</h3><p>{{ task.detail }}</p></div></div><a class="button {{ 'primary' if loop.first else 'secondary' }} compact" href="{{ task.url }}">{{ 'Открыть журнал' if task.title == 'Проверить самочувствие' else 'Проверить ответ' if task.title == 'Проверить черновик ИИ' else 'Пригласить' if task.title == 'Пригласить спортсмена' else 'Открыть помощника' if 'анализ' in task.title|lower or task.title == 'Подготовить план' else 'Посмотреть' }}</a></li>{% endfor %}</ul>
+{% else %}<div class="dashboard-empty"><h3>Срочных задач нет</h3><p>Откройте спортсмена, чтобы проверить план или журнал.</p><a class="button secondary" href="/athletes">Выбрать спортсмена</a></div>{% endif %}</section>
+<aside class="panel today-agenda"><div class="section-head"><div><h2>Ближайшие занятия</h2><p class="help">Сегодня и следующие дни</p></div></div><ul class="schedule-list">{% for session in upcoming[:4] %}<li><time>{{ 'Сегодня' if session.date == today else session.date|day }}</time><div><a href="/athletes/{{ session.athlete_id }}?tab=plan&week={{ session.date|week_offset }}#workout-{{ session.id }}">{{ session.title }}</a><span>{{ session.name }}</span><small>{{ session.status or (session.minutes|string ~ ' мин') }}</small></div></li>{% else %}<li><p>Занятия ещё не добавлены.</p></li>{% endfor %}</ul><a class="panel-link" href="/schedule">Открыть всё расписание</a></aside>
 </div>
-{% endif %}
-<section class="panel roster-panel" id="team" aria-labelledby="team-heading">
-  <div class="section-head"><div><p class="eyebrow">Ваши спортсмены</p><h2 id="team-heading">Команда <span class="heading-count">{{ athletes|length }}</span></h2></div>{% if athletes %}<a class="button secondary compact" href="/athletes/new">Добавить спортсмена</a>{% endif %}</div>
-  {% if athletes %}
-  <div class="team-filters" data-roster-filter hidden>
-    <label class="search-field"><span class="visually-hidden">Поиск спортсменов</span><input type="search" placeholder="Поиск по ФИО или виду спорта" data-roster-search></label>
-    <label class="filter-toggle"><input type="checkbox" data-roster-attention> Только требуют внимания</label>
-  </div>
-  <ul class="coach-roster">
-    {% for athlete in athletes %}<li data-roster-member data-search="{{ athlete.name }} {{ athlete.sport }}" data-attention="{{ 1 if athlete.needs_attention else 0 }}">
-      <div class="roster-identity"><span class="person-avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span><div><a href="/athletes/{{ athlete.id }}">{{ athlete.name }}</a><span>{{ athlete.sport }} · {{ athlete.goal }}</span></div></div>
-      <div class="roster-wellbeing"><span class="badge {{ 'warning' if athlete.needs_attention else 'positive' if athlete.active else 'neutral' }}">{{ 'Проверить самочувствие' if athlete.needs_attention else 'Кабинет активен' if athlete.active else 'Ожидает активации' }}</span><small>{{ 'Опрос: ' ~ (athlete.last_checkin|day) if athlete.last_checkin else 'Самочувствие ещё не отмечено' }}</small></div>
-      <div class="roster-next"><small>Ближайшее занятие</small><span>{{ (athlete.next_session.date|day) ~ ' · ' ~ athlete.next_session.title if athlete.next_session else 'Пока нет в плане' }}</span></div>
-      <nav class="roster-actions" aria-label="Действия: {{ athlete.name }}"><a href="/athletes/{{ athlete.id }}?tab=plan">План</a><a href="/athletes/{{ athlete.id }}?tab=analysis">ИИ-анализ{% if athlete.pending_draft %}<span class="visually-hidden"> · ждёт решения</span>{% endif %}</a></nav>
-    </li>{% endfor %}
-  </ul><p class="empty-state" data-roster-empty role="status" hidden>Спортсменов с такими условиями поиска нет.</p>
-  {% else %}
-  <div class="onboarding-empty"><span class="empty-symbol" aria-hidden="true">＋</span><h2>Начните с первого спортсмена</h2><p>Создайте карточку с целью и методикой, выдайте приглашение и собирайте отчёты в одном кабинете.</p><a class="button primary" href="/athletes/new">Добавить первого спортсмена</a><div class="onboarding-steps"><span>Карточка и цель</span><span>Приглашение в кабинет</span><span>Журнал и план с ИИ</span></div></div>
-  {% endif %}
-</section>
+<section class="panel quick-team" id="team"><div class="section-head"><div><h2>Открыть спортсмена</h2><p class="help">План, журнал и ИИ-помощник находятся в его карточке.</p></div><a class="text-link" href="/athletes">Все спортсмены</a></div><div class="athlete-shortcuts">{% for athlete in athletes[:6] %}<a href="/athletes/{{ athlete.id }}"><span class="person-avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span><span><strong>{{ athlete.name }}</strong><small>{{ athlete.sport }}</small></span><span class="shortcut-action">Открыть</span></a>{% endfor %}</div></section>
+{% else %}<section class="panel onboarding-empty" id="coach-tasks"><h2>Начните с первого спортсмена</h2><p>Добавьте карточку, затем выдайте приглашение. После первых записей можно будет подготовить план с ИИ.</p><a class="button primary" href="/athletes/new">Добавить первого спортсмена</a></section>{% endif %}
+<details class="usage-guide"><summary>Как пользоваться кабинетом</summary><ol><li><strong>Добавьте спортсмена.</strong> Заполните анкету и методику, выдайте код приглашения.</li><li><strong>Соберите журнал.</strong> Спортсмен отмечает занятия и самочувствие в своём кабинете.</li><li><strong>Проверьте ответ ИИ.</strong> Откройте спортсмена, выберите «ИИ-помощник» и утвердите подходящие изменения.</li></ol></details>
 {% endblock %}

@@ -596,3 +596,112 @@ fieldset .help { margin-top: 8px; }
   .create-athlete-grid .form-panel,.onboarding-guide,.profile-form { padding:21px; }
   .logout-dialog-content { padding:25px 20px; }
 }
+
+/* The workspace follows the next action instead of presenting every form at once. */
+.workspace-heading { display:flex; justify-content:space-between; align-items:center; gap:24px; margin:4px 0 24px; }
+.workspace-heading h1 { font-size:clamp(1.7rem,3vw,2.2rem); letter-spacing:-.04em; line-height:1.15; }
+.workspace-heading p:last-child { color:var(--muted); line-height:1.6; margin-top:12px; max-width:620px; }
+.workspace-heading .button { flex-shrink:0; }
+.overview-counts { display:flex; flex-wrap:wrap; gap:10px 24px; margin-bottom:28px; padding:16px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+.overview-counts a { color:var(--muted); text-decoration:none; font-size:.875rem; line-height:1.6; }
+.overview-counts strong { color:var(--ink); margin-right:4px; }
+.overview-counts a:hover { text-decoration:underline; }
+.home-workspace { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(270px,1fr); align-items:start; gap:22px; }
+.section-head .help { margin-top:8px; font-size:.875rem; line-height:1.5; }
+.decision-list { list-style:none; padding:0 24px 8px; }
+.decision-list li { padding:21px 0; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:18px; }
+.task-heading { display:flex; gap:12px; align-items:flex-start; min-width:0; }
+.task-heading>div { min-width:0; }
+.task-heading .task-icon { flex-shrink:0; }
+.athlete-link { color:var(--ink); font-weight:700; line-height:1.5; text-decoration:none; overflow-wrap:anywhere; }
+.athlete-link:hover { text-decoration:underline; }
+.task-heading h3 { font-size:.875rem; margin-top:5px; font-weight:550; }
+.task-heading p { color:var(--muted); line-height:1.5; font-size:.875rem; margin-top:5px; }
+.decision-list .button { flex-shrink:0; white-space:nowrap; }
+.today-agenda .schedule-list li { grid-template-columns:65px minmax(0,1fr); align-items:start; }
+.today-agenda time { color:var(--muted); font-size:.875rem; }
+.today-agenda small { color:var(--primary); font-size:.875rem; }
+.panel-link { display:block; padding:18px 24px; border-top:1px solid var(--line); text-decoration:none; font-size:.875rem; font-weight:650; }
+.quick-team { margin-top:24px; }
+.athlete-shortcuts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:0 24px 22px; gap:10px; }
+.athlete-shortcuts>a { display:flex; align-items:center; gap:12px; text-decoration:none; padding:16px; border:1px solid var(--line); border-radius:12px; color:var(--ink); }
+.athlete-shortcuts>a:hover { border-color:#81a18b; background:#f7faf4; }
+.athlete-shortcuts>a>span:nth-child(2) { min-width:0; display:grid; gap:5px; }
+.athlete-shortcuts strong { font-size:.9375rem; overflow-wrap:anywhere; line-height:1.5; }
+.athlete-shortcuts small { color:var(--muted); font-size:.875rem; }
+.athlete-shortcuts .person-avatar { flex-shrink:0; }
+.shortcut-action { margin-left:auto; color:var(--primary); font-size:.875rem; }
+.usage-guide { margin-top:26px; padding:18px 0; color:var(--muted); }
+.usage-guide summary { font-size:.875rem; font-weight:650; }
+.usage-guide ol { padding-left:22px; margin-top:18px; display:grid; gap:12px; line-height:1.65; }
+.athlete-heading { display:flex; align-items:center; justify-content:space-between; gap:22px; margin:20px 0 26px; }
+.athlete-heading h1 { font-size:clamp(1.6rem,2.6vw,2.15rem); line-height:1.2; }
+.athlete-heading .goal { line-height:1.5; margin-top:8px; }
+.athlete-heading .button { flex-shrink:0; }
+.next-step { display:flex; justify-content:space-between; align-items:center; gap:24px; padding:25px; margin-bottom:22px; border-left:4px solid var(--primary); }
+.next-step .eyebrow { margin-bottom:9px; }
+.next-step p:last-child { margin-top:10px; color:var(--muted); line-height:1.6; }
+.next-step .button { flex-shrink:0; }
+.quick-actions { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 22px; }
+.quick-actions a { padding:10px 14px; background:white; border:1px solid var(--line); border-radius:9px; text-decoration:none; font-size:.875rem; font-weight:600; }
+.section-intro { display:flex; align-items:center; flex-wrap:wrap; gap:14px; justify-content:space-between; margin:0 0 20px; }
+.section-intro:has(>h2) { display:block; }
+.section-intro h2 { font-size:1.25rem; }
+.section-intro p { margin-top:10px; line-height:1.6; color:var(--muted); max-width:730px; }
+.training-content { display:grid; gap:20px; margin-top:22px; }
+.action-disclosure>summary { font-size:1rem; color:var(--primary); font-weight:700; line-height:1.5; }
+.action-disclosure[open]>summary { margin-bottom:22px; }
+.action-disclosure .stack { margin-top:8px; }
+.action-disclosure:not([open]) { padding-block:22px; }
+.access-panel { padding:25px; display:flex; align-items:center; gap:24px; justify-content:space-between; margin-bottom:24px; }
+.access-panel p { margin-top:10px; color:var(--muted); line-height:1.65; }
+.access-panel .button { white-space:nowrap; }
+.analysis-results,.analysis-request { max-width:960px; }
+.analysis-card h2 { font-size:1.35rem; }
+.analysis-summary { margin:16px 0 24px; font-size:1.0625rem; line-height:1.7; }
+.analysis-history { margin:20px 0; }
+.analysis-history>summary { font-size:.875rem; font-weight:600; margin-bottom:15px; color:var(--muted); }
+.model-details { color:var(--muted); font-size:.8125rem; margin:10px 0 18px; }
+.model-details p { margin-top:9px; }
+.analysis-request { margin-top:25px; }
+.request-content { display:grid; justify-items:start; gap:18px; line-height:1.65; }
+.request-content h3 { font-size:1.1rem; }
+.team-calendar { padding-bottom:12px; }
+.agenda-day { padding:22px 26px; border-top:1px solid var(--line); }
+.agenda-day.is-today { background:#f1f7e9; }
+.agenda-day h3 { display:flex; align-items:center; gap:15px; font-size:1rem; margin-bottom:14px; }
+.agenda-session { display:flex; align-items:center; justify-content:space-between; gap:20px; text-decoration:none; color:var(--ink); padding:14px 0; border-top:1px solid #e6ece2; }
+.agenda-session>span:first-child { display:grid; gap:6px; }
+.agenda-session small { font-size:.875rem; color:var(--muted); }
+.agenda-session>span:last-child { color:var(--primary); font-size:.875rem; white-space:nowrap; }
+@media(max-width:1100px) {
+  .home-workspace { grid-template-columns:1fr; }
+  .today-agenda .schedule-list { display:grid; grid-template-columns:1fr 1fr; gap:0 24px; }
+  .decision-list li { gap:14px; }
+}
+@media(max-width:760px) {
+  .workspace-heading,.athlete-heading,.next-step,.access-panel { flex-direction:column; align-items:stretch; gap:18px; }
+  .workspace-heading>.button,.athlete-heading>.button,.next-step>.button { align-self:start; }
+  .athlete-shortcuts,.today-agenda .schedule-list { grid-template-columns:1fr; }
+  .overview-counts { gap:10px 20px; }
+  .athlete-heading .avatar { display:none; }
+  .decision-list li { align-items:start; flex-direction:column; }
+  .decision-list li>.button { margin-left:44px; }
+  .athlete-shortcuts { padding-inline:18px; }
+  .next-step { padding:21px; }
+  .agenda-day { padding-inline:20px; }
+  .team-calendar>.section-head { flex-wrap:wrap; gap:18px; }
+}
+@media(max-width:510px) {
+  .shortcut-action { display:none; }
+  .athlete-shortcuts>a { padding:13px; }
+  .decision-list { padding-inline:18px; }
+  .tabs a { white-space:nowrap; }
+}
+.profile-shortcut { color:#d5e7d5; font-size:.875rem; padding:6px; text-decoration:none; }
+.profile-shortcut:hover { text-decoration:underline; }
+.calendar-session { color:var(--ink); font-weight:650; text-decoration:none; font-size:.875rem; line-height:1.5; }
+.calendar-session:hover { text-decoration:underline; }
+.review-outcome { color:var(--primary); padding:16px; background:#edf5e6; border-radius:10px; line-height:1.65; }
+@media(max-width:960px) { .sidebar-account>.profile-shortcut { display:none; } }
+.stat-grid .stat>span:not(.stat-symbol) { font-size:.875rem; line-height:1.45; }

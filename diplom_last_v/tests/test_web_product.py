@@ -108,6 +108,8 @@ def test_coach_approval_is_the_only_way_to_replace_a_workout(signed_in, monkeypa
     assert coach.post(f"{profile}/analysis").status_code == 200
     approved = coach.post(f"{profile}/analyses/2/review", data={"review": "approved"})
     assert approved.status_code == 200 and "Подтверждён" in approved.text
+    latest = approved.text.split('<article', 1)[1].split('</article>', 1)[0]
+    assert 'Решение сохранено.' in latest and 'Проверьте черновик.' not in latest
     plan = athlete.get(f"{profile}?tab=plan").text
     assert "Лёгкая ходьба" in plan and "Спокойный темп" in plan and "Интервалы" not in plan
     assert coach.post(f"{profile}/analyses/2/review", data={"review": "approved"}).status_code == 200
@@ -129,7 +131,7 @@ def test_access_boundaries_and_safety_handoff(signed_in, monkeypatch):
         "day": today.isoformat(), "fatigue": 6, "sleep_quality": 6, "has_pain": "true",
     }).status_code == 200
     result = coach.post(f"{profile}/analysis")
-    assert result.status_code == 200 and "Проверка тренером" in result.text
+    assert result.status_code == 200 and "Нужна проверка тренера" in result.text
     assert "В опросе отмечена боль" in result.text and "Утвердить замену" not in result.text
     assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 409
     assert coach.post(f"{profile}/analyses/1/review", data={"review": "acknowledged"}).status_code == 200
@@ -411,3 +413,36 @@ def test_empty_dashboard_has_a_clear_first_step(tmp_path):
         assert 'Добавить первого спортсмена' in page.text and 'href="/athletes/new"' in page.text
         assert 'id="add-athlete"' not in page.text
         assert 'Нет участников' not in page.text
+
+
+def test_navigation_separates_settings_and_keeps_team_pages_private(signed_in):
+    coach, athlete, profile, today = signed_in
+    overview = coach.get(profile)
+    assert 'Следующий шаг' in overview.text
+    assert f'action="{profile}/profile"' not in overview.text
+    settings = coach.get(profile + '?tab=settings')
+    assert settings.status_code == 200 and f'action="{profile}/profile"' in settings.text
+    assert athlete.get(profile + '?tab=settings').status_code == 403
+    for path in ('/athletes', '/schedule'):
+        assert coach.get(path).status_code == 200
+        assert athlete.get(path).status_code == 403
+    with BrowserClient(product.app, base_url='http://localhost') as other:
+        other.post('/register', data={'name': 'Петров Иван', 'login': 'other-navigation', 'password': 'other-navigation-passphrase'})
+        assert 'Тестовый спортсмен' not in other.get('/athletes').text
+        assert 'Интервалы' not in other.get('/schedule').text
+
+
+def test_schedule_opens_the_selected_week_and_journal_opens_selected_form(signed_in):
+    coach, athlete, profile, today = signed_in
+    future = today + timedelta(days=8)
+    created = coach.post(profile + '/workouts', data={'day': future.isoformat(), 'title': 'Занятие следующей недели', 'minutes': 25})
+    offset = product.week_offset_for(future.isoformat())
+    assert created.url.params['week'] == str(offset)
+    schedule = coach.get(f'/schedule?week={offset}')
+    assert f'{profile}?tab=plan&week={offset}#workout-2' in schedule.text
+    training = coach.get(f'{profile}?tab=plan&week={offset}')
+    assert 'Занятие следующей недели' in training.text
+    assert 'id="workout-2"' in training.text
+    form = athlete.get(profile + '?tab=journal&entry=wellbeing')
+    assert re.search(r'<details id="checkin-form"[^>]*\bopen', form.text)
+    assert not re.search(r'<details id="log-workout"[^>]*\bopen', form.text)

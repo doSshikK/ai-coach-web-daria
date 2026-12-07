@@ -1,0 +1,54 @@
+<header class="section-intro"><h2>Журнал и самочувствие</h2><p>{{ "Выберите действие, чтобы добавить запись. История — ниже." if not coach else "Проверьте отчёты спортсмена и его самочувствие." }}</p></header>
+<div class="journal-layout">
+<div class="section-toolbar"><p class="help">Записи за последний месяц</p><a class="button secondary compact" href="/athletes/{{ athlete.id }}/journal.csv">Экспорт CSV</a></div>
+{% if not coach %}
+<div class="two-grid">
+  <details id="log-workout" class="panel form-panel action-disclosure" {% if selected_workout or entry == "workout" %}open{% endif %}>
+    <summary>Записать тренировку</summary>
+    <form class="stack" method="post" action="/athletes/{{ athlete.id }}/journal" data-journal>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field-pair">
+        <label>Дата<input type="date" name="day" value="{{ selected_workout.date if selected_workout else today }}" min="{{ history_start }}" max="{{ today }}" required></label>
+        <label>Выполнение<select name="status"><option>Выполнено</option><option>Частично</option><option>Пропущено</option></select></label>
+      </div>
+      {% if recent_plan %}<label>Тренировка из плана<select name="workout_id"><option value="">Своя тренировка</option>
+        {% for item in recent_plan %}<option value="{{ item.id }}" {% if selected_workout and item.id == selected_workout.id %}selected{% endif %}>{{ item.date|day }} · {{ item.title }}</option>{% endfor %}
+      </select></label>{% endif %}
+      <label>Название тренировки<input name="title" maxlength="100" value="{{ selected_workout.title if selected_workout else '' }}" required></label>
+      <label>Субъективное усилие от 0 до 10 (RPE)<input type="number" name="rpe" min="0" max="10" value="5" required></label>
+      <label>Заметки<textarea name="notes" rows="2" maxlength="800"></textarea></label>
+      <button class="button primary" type="submit">Сохранить тренировку</button>
+    </form>
+  </details>
+  <details id="checkin-form" class="panel form-panel action-disclosure" {% if entry == "wellbeing" %}open{% endif %}>
+    <summary>Отметить самочувствие</summary>
+    <form class="stack" method="post" action="/athletes/{{ athlete.id }}/checkins">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Дата<input type="date" name="day" value="{{ today }}" min="{{ history_start }}" max="{{ today }}" required></label>
+      <div class="field-pair"><label>Усталость от 1 до 10<input type="number" name="fatigue" value="4" min="1" max="10" required></label>
+      <label>Качество сна от 1 до 10<input type="number" name="sleep_quality" value="7" min="1" max="10" required></label></div>
+      <label class="checkbox"><input type="checkbox" name="has_pain" value="true"> Есть боль или дискомфорт</label>
+      <label>Комментарий о боли<textarea name="pain" rows="3" maxlength="800"></textarea></label>
+      <p class="help">Повторная отметка за тот же день обновит предыдущую.</p>
+      <button class="button primary" type="submit">Сохранить самочувствие</button>
+    </form>
+  </details>
+</div>
+{% endif %}
+<div class="two-grid">
+  <section class="panel">
+    <div class="section-head"><h2>Тренировки за 30 дней</h2></div>
+    {% if journal %}<ul class="records">
+      {% for item in journal %}<li><div class="record-title"><time datetime="{{ item.date }}">{{ item.date|day }}</time><strong>{{ item.title }}</strong><span class="badge neutral">{{ 'RPE ' ~ item.rpe if item.rpe is not none else item.status }}</span></div>
+      <p class="record-note">{{ item.status }}{% if item.notes %} · {{ item.notes }}{% endif %}</p></li>{% endfor %}
+    </ul>{% else %}<p class="empty-state">Записей пока нет.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <div class="section-head"><h2>Самочувствие за 30 дней</h2></div>
+    {% if checkins %}<ul class="records">
+      {% for item in checkins %}<li><div class="record-title"><time datetime="{{ item.date }}">{{ item.date|day }}</time><strong>Усталость {{ item.fatigue }}/10</strong><span class="badge neutral">Сон {{ item.sleep_quality }}/10</span></div>
+      {% if item.pain %}<p class="record-note warning-copy">{{ item.pain }}</p>{% endif %}</li>{% endfor %}
+    </ul>{% else %}<p class="empty-state">Опросов пока нет.</p>{% endif %}
+  </section>
+</div>
+</div>

@@ -1,0 +1,16 @@
+<header class="section-intro"><h2>Анкета и методика</h2><p>Здесь хранятся данные, которые ИИ учитывает при составлении плана.</p></header>
+<section class="panel access-panel" id="access"><div><h2>Доступ спортсмена</h2><p>{{ 'Спортсмен уже может входить по своему логину и паролю.' if athlete.active else 'Создайте код и передайте его спортсмену. Он активирует свой кабинет самостоятельно.' }}</p></div>{% if athlete.active %}<span class="badge positive">Кабинет активен</span>{% else %}<form method="post" action="/athletes/{{ athlete.id }}/invite"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button primary" type="submit">Создать приглашение</button></form>{% endif %}</section>
+
+  <section class="panel form-panel">
+    <h2>Настройки карточки</h2>
+    <form class="stack" action="/athletes/{{ athlete.id }}/profile" method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ profile_fields(athlete) }}
+      <fieldset><legend>Когда передать тренеру</legend>
+        <div class="field-pair"><label>Усталость от<input name="fatigue_limit" type="number" min="1" max="10" value="{{ athlete.fatigue_limit }}" required></label>
+        <label>Качество сна до<input name="sleep_limit" type="number" min="1" max="10" value="{{ athlete.sleep_limit }}" required></label></div>
+        <p class="help">Оба порога включительные, по шкале от 1 до 10. Отметка о боли всегда передаётся тренеру.</p>
+      </fieldset>
+      <button class="button secondary" type="submit">Сохранить настройки</button>
+    </form>
+  </section>

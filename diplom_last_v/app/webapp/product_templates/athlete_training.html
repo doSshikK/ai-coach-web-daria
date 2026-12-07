@@ -1,0 +1,67 @@
+<header class="section-intro"><div><h2>Тренировки</h2><p>В календаре — даты, под ним — содержание занятий.</p></div>{% if coach %}<a class="button secondary" href="?tab=analysis">Подготовить с ИИ</a>{% endif %}</header>
+<section class="panel calendar-panel" aria-labelledby="calendar-heading">
+  <div class="section-head calendar-header">
+    <div><h2 id="calendar-heading">{{ calendar[0].date|day }} — {{ calendar[-1].date|day }}</h2><p class="help">Расписание на неделю</p></div>
+    <nav class="calendar-controls" aria-label="Выбор недели">
+      {% if week_offset > -52 %}<a class="button secondary compact" href="?tab=calendar&week={{ week_offset - 1 }}" aria-label="Предыдущая неделя">Раньше</a>{% endif %}
+      <a class="button secondary compact" href="?tab=calendar" {% if week_offset == 0 %}aria-current="page"{% endif %}>Эта неделя</a>
+      {% if week_offset < 52 %}<a class="button secondary compact" href="?tab=calendar&week={{ week_offset + 1 }}" aria-label="Следующая неделя">Позже</a>{% endif %}
+    </nav>
+  </div>
+  <ol class="calendar-days">
+    {% for entry in calendar %}
+    <li class="calendar-day {% if entry.date == today %}current-day{% endif %}">
+      <div class="calendar-day-header"><span>{{ weekdays[loop.index0] }}</span><time datetime="{{ entry.date }}" {% if entry.date == today %}aria-current="date"{% endif %}>{{ entry.date[-2:]|int }}</time></div>
+      {% for workout in entry.workouts %}
+      <article class="calendar-workout">
+        <a class="calendar-session" href="#workout-{{ workout.id }}">{{ workout.title }}</a><span>{{ workout.minutes }} мин</span>
+        {% if workout.status %}<span class="badge {{ 'positive' if workout.status == 'Выполнено' else 'neutral' }}">{{ workout.status }}</span>
+        {% elif not coach and history_start <= entry.date <= today %}<a class="text-link" href="?tab=journal&planned={{ workout.id }}#log-workout">Записать</a>{% endif %}
+      </article>
+      {% else %}<p class="calendar-empty">Свободно</p>{% endfor %}
+      {% if coach and today <= entry.date <= last_plannable %}
+        <a class="calendar-add" href="?tab=plan&week={{ week_offset }}&day={{ entry.date }}#add-workout" aria-label="Добавить тренировку на {{ entry.date|day }}">＋</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+<div class="training-content">
+  <section class="panel">
+    <div class="section-head"><h2>Содержание занятий этой недели</h2></div>
+    {% if workouts %}<ul class="records">
+      {% for workout in workouts %}
+      <li id="workout-{{ workout.id }}">
+        <div class="record-title"><time datetime="{{ workout.date }}">{{ workout.date|day }}</time><strong>{{ workout.title }}</strong><span class="badge neutral">{{ workout.minutes }} мин</span></div>
+        {% if workout.instructions %}<p class="record-note">{{ workout.instructions }}</p>{% endif %}
+        {% if coach and workout.recovery_title %}<p class="record-note">Восстановление · {{ workout.recovery_title }}, {{ workout.recovery_minutes }} мин</p>{% endif %}
+        {% if coach and not workout.logged and workout.date >= today %}
+        <details class="inline-edit">
+          <summary>Редактировать</summary>
+          <form class="stack" method="post" action="/athletes/{{ athlete.id }}/workouts/{{ workout.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+            {{ workout_fields(today, workout) }}
+            <button type="submit" class="button secondary">Сохранить тренировку</button>
+          </form>
+          <form method="post" action="/athletes/{{ athlete.id }}/workouts/{{ workout.id }}/delete" data-confirm="Удалить эту тренировку из плана?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="button text-danger" type="submit">Удалить из плана</button>
+          </form>
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>{% else %}<p class="empty-state">{{ 'Добавьте тренировку в план.' if coach else 'Тренер ещё не добавил предстоящие тренировки.' }}</p>{% endif %}
+  </section>
+  {% if coach %}
+  <details id="add-workout" class="panel form-panel action-disclosure" {% if adding_workout %}open{% endif %}>
+    <summary>Добавить тренировку вручную</summary>
+    <form class="stack" method="post" action="/athletes/{{ athlete.id }}/workouts">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ workout_fields(today, planned_day=plan_day) }}
+      <button type="submit" class="button primary">Добавить в план</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
