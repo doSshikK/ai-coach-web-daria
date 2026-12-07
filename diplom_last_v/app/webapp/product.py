@@ -35,7 +35,7 @@ SESSION_AGE = 7 * 24 * 60 * 60
 INVITE_AGE = 24 * 60 * 60
 MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
           "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
-TABS = {"overview": "Обзор", "plan": "Тренировки", "journal": "Журнал", "analysis": "ИИ-помощник"}
+TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
@@ -105,13 +105,7 @@ def display_timestamp(value: int) -> str:
     return f"{display_date(stamp.date().isoformat())}, {stamp:%H:%M}"
 
 
-def week_offset_for(value: str) -> int:
-    today = store.today()
-    monday = today - timedelta(days=today.weekday())
-    return (date.fromisoformat(value) - monday).days // 7
-
-
-templates.env.filters.update(day=display_date, stamp=display_timestamp, week_offset=week_offset_for)
+templates.env.filters.update(day=display_date, stamp=display_timestamp)
 
 
 def db_connection():
@@ -386,24 +380,6 @@ def coach_profile(request: Request, db: DB, account: Account):
     return render(request, "coach_profile.html", account=account)
 
 
-@app.get("/athletes")
-def team_page(request: Request, db: DB, account: Account):
-    require(account, "coach")
-    return render(request, "roster.html", account=account, **store.coach_dashboard(db, account["id"], store.today()))
-
-
-@app.get("/schedule")
-def team_calendar(request: Request, db: DB, account: Account, week: Annotated[int, Query(ge=-52, le=52)] = 0):
-    require(account, "coach")
-    today = store.today()
-    start = today - timedelta(days=today.weekday()) + timedelta(weeks=week)
-    entries = store.team_schedule(db, account["id"], start, start + timedelta(days=6))
-    days = [{"date": (start + timedelta(days=i)).isoformat(), "label": WEEKDAYS[i],
-             "sessions": [row for row in entries if row["date"] == (start + timedelta(days=i)).isoformat()]}
-            for i in range(7)]
-    return render(request, "schedule.html", account=account, days=days, week_offset=week, today=today.isoformat())
-
-
 @app.post("/profile")
 def save_coach_profile(form: Annotated[AccountProfileForm, Form()], db: DB, account: Account):
     require(account, "coach")
@@ -524,7 +500,7 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
             (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, coach["id"],
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes),
         ).fetchone()["id"]
-    return redirect(profile_url(athlete_id, "settings"), "profile")
+    return redirect(profile_url(athlete_id), "profile")
 
 
 @app.get("/athletes/new")
@@ -545,7 +521,7 @@ def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes, athlete_id),
         )
         db.execute("UPDATE accounts SET name = %s WHERE athlete_id = %s", (form.name, athlete_id))
-    return redirect(profile_url(athlete_id, "settings"), "profile")
+    return redirect(profile_url(athlete_id), "profile")
 
 
 @app.post("/athletes/{athlete_id}/invite")
@@ -567,16 +543,15 @@ def invite(request: Request, athlete_id: int, db: DB, account: Account):
 @app.get("/athletes/{athlete_id}")
 def athlete_page(
     request: Request, athlete_id: int, db: DB, account: Account,
-    tab: Literal["overview", "calendar", "plan", "journal", "analysis", "settings"] = "overview",
+    tab: Literal["overview", "calendar", "plan", "journal", "analysis"] = "overview",
     week: Annotated[int, Query(ge=-52, le=52)] = 0,
     day: date | None = None,
     planned: int | None = None,
-    entry: Literal["workout", "wellbeing"] | None = None,
 ):
     athlete = athlete_for(db, account, athlete_id)
     coach = account["role"] == "coach"
-    if tab in ("analysis", "settings") and not coach:
-        raise HTTPException(403, "Раздел доступен тренеру.")
+    if tab == "analysis" and not coach:
+        raise HTTPException(403, "Раздел анализа доступен тренеру.")
     today = store.today()
     context = {"account": account, "athlete": athlete, "coach": coach, "tab": tab, "tabs": TABS,
                "today": today.isoformat(), "history_start": (today - timedelta(days=30)).isoformat()}
@@ -590,25 +565,18 @@ def athlete_page(
             scheduled=len(workouts),
             upcoming=next((item for item in workouts if item["date"] >= today.isoformat() and not item["status"]), None),
         )
-        if coach:
-            dashboard = store.coach_dashboard(db, account["id"], today)
-            context["next_task"] = next((task for task in dashboard["tasks"] if task["athlete_id"] == athlete_id), None)
-        else:
-            context["today_workout"] = next((item for item in workouts if item["date"] == today.isoformat()
-                                            and not item["status"]), None)
-            context["today_checkin"] = any(item["date"] == today.isoformat() for item in context["week"]["wellbeing_log"])
-    elif tab in ("calendar", "plan"):
+    elif tab == "calendar":
         monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week)
         context.update(
             calendar=store.training_week(db, athlete_id, monday), week_offset=week, weekdays=WEEKDAYS,
             last_plannable=(today + timedelta(days=366)).isoformat(),
         )
+    elif tab == "plan":
         context["plan_day"] = (day if day and today <= day <= today + timedelta(days=366) else today).isoformat()
-        context["adding_workout"] = day is not None
         context["workouts"] = db.execute(
             """SELECT w.*, EXISTS(SELECT 1 FROM workout_logs WHERE workout_id = w.id) AS logged
-               FROM workouts AS w WHERE w.athlete_id = %s AND w.date BETWEEN %s AND %s ORDER BY w.date, w.id""",
-            (athlete_id, monday.isoformat(), (monday + timedelta(days=6)).isoformat()),
+               FROM workouts AS w WHERE w.athlete_id = %s AND w.date >= %s ORDER BY w.date, w.id""",
+            (athlete_id, today.isoformat()),
         ).fetchall()
     elif tab == "journal":
         args = (athlete_id, context["history_start"], today.isoformat())
@@ -617,9 +585,7 @@ def athlete_page(
             "SELECT * FROM workouts WHERE athlete_id = %s AND date BETWEEN %s AND %s ORDER BY date DESC, id DESC", args,
         ).fetchall()
         context["selected_workout"] = next((item for item in context["recent_plan"] if item["id"] == planned), None)
-        context["entry"] = entry
-    elif tab == "analysis":
-        context["current_plan"] = store.snapshot(db, athlete, today)["current_plan"]
+    else:
         latest_hash = store.fingerprint(store.snapshot(db, athlete, today))
         context["analyses"] = [
             {**dict(row), "payload": row["result"], "fresh": row["snapshot_hash"] == latest_hash}
@@ -677,7 +643,7 @@ def add_workout(athlete_id: int, form: Annotated[WorkoutForm, Form()], db: DB, a
                                      recovery_minutes, recovery_instructions, athlete_id)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", (*form.fields(), athlete_id),
         )
-    return redirect(profile_url(athlete_id, "plan") + f"&week={week_offset_for(form.day.isoformat())}", "plan")
+    return redirect(profile_url(athlete_id, "plan"), "plan")
 
 
 @app.post("/athletes/{athlete_id}/workouts/{workout_id}")
@@ -695,7 +661,7 @@ def update_workout(athlete_id: int, workout_id: int, form: Annotated[WorkoutForm
         ).rowcount
         if not updated:
             raise HTTPException(409, "Прошедшую тренировку или занятие с записью в журнале изменить нельзя.")
-    return redirect(profile_url(athlete_id, "plan") + f"&week={week_offset_for(form.day.isoformat())}", "plan")
+    return redirect(profile_url(athlete_id, "plan"), "plan")
 
 
 @app.post("/athletes/{athlete_id}/workouts/{workout_id}/delete")
@@ -705,12 +671,12 @@ def delete_workout(athlete_id: int, workout_id: int, db: DB, account: Account):
     with store.write(db, athlete_id):
         deleted = db.execute(
             """DELETE FROM workouts WHERE athlete_id = %s AND id = %s AND date >= %s
-                 AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id) RETURNING date""",
+                 AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
             (athlete_id, workout_id, store.today().isoformat()),
-        ).fetchone()
+        ).rowcount
         if not deleted:
             raise HTTPException(409, "Тренировка уже прошла или связана с журналом.")
-    return redirect(profile_url(athlete_id, "plan") + f"&week={week_offset_for(deleted['date'])}", "removed")
+    return redirect(profile_url(athlete_id, "plan"), "removed")
 
 
 def check_log_date(day: date):

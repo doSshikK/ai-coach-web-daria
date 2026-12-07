@@ -16,17 +16,18 @@
     <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AI<span class="brand-accent">Coach</span></span></a>
     <nav class="side-nav" aria-label="Разделы">
       {% if account.role == 'coach' %}
-        <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Главная</a>
-        <a href="/athletes" {% if request.url.path.startswith('/athletes') %}aria-current="page"{% endif %}>Спортсмены</a>
-        <a href="/schedule" {% if request.url.path == '/schedule' %}aria-current="page"{% endif %}>Расписание</a>
+        <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Обзор</a>
+        <a href="/#team"><span class="nav-glyph" aria-hidden="true">♧</span>Спортсмены</a>
+        <a href="/athletes/new" {% if request.url.path == '/athletes/new' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">＋</span>Добавить спортсмена</a>
+        <a href="/profile" {% if request.url.path == '/profile' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◯</span>Мой профиль</a>
+        {% if athlete %}<a class="selected-athlete" href="/athletes/{{ athlete.id }}" aria-current="page"><span class="nav-glyph" aria-hidden="true">↳</span><span>{{ athlete.name }}</span></a>{% endif %}
       {% else %}
         <a href="/athletes/{{ account.athlete_id }}" {% if tab == 'overview' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Мой кабинет</a>
-        <a href="/athletes/{{ account.athlete_id }}?tab=plan" {% if tab in ('calendar','plan') %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">▦</span>Тренировки</a>
+        <a href="/athletes/{{ account.athlete_id }}?tab=calendar" {% if tab == 'calendar' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">▦</span>Календарь</a>
         <a href="/athletes/{{ account.athlete_id }}?tab=journal" {% if tab == 'journal' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">≡</span>Журнал</a>
       {% endif %}
     </nav>
     <div class="sidebar-account">
-      {% if account.role == 'coach' %}<a class="profile-shortcut" href="/profile">Мой профиль</a>{% endif %}
       <a class="account-identity" href="{{ '/profile' if account.role == 'coach' else '/athletes/' ~ account.athlete_id }}" title="{{ account.name }}">
         <span class="side-avatar" aria-hidden="true">{{ account.name[0]|upper }}</span>
         <div class="account-copy"><strong>{{ account.name }}</strong><span>{{ 'Кабинет тренера' if account.role == 'coach' else 'Кабинет спортсмена' }}</span></div>

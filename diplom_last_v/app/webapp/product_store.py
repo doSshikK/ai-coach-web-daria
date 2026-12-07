@@ -243,17 +243,6 @@ def fingerprint(week: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def team_schedule(db: psycopg.Connection, coach_id: int, start: date, end: date) -> list[dict]:
-    return db.execute(
-        """SELECT w.id, w.athlete_id, w.date, w.title, w.minutes, a.name, l.status
-           FROM workouts w JOIN athletes a ON a.id = w.athlete_id
-           LEFT JOIN workout_logs l ON l.workout_id = w.id
-           WHERE a.coach_account_id = %s AND w.date BETWEEN %s AND %s
-           ORDER BY w.date, lower(a.name), w.id""",
-        (coach_id, start.isoformat(), end.isoformat()),
-    ).fetchall()
-
-
 def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
     """Сводка и следующие действия только по собственной команде тренера."""
     today = end.isoformat()
@@ -274,7 +263,14 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
            FROM analyses n JOIN athletes a ON a.id = n.athlete_id
            WHERE a.coach_account_id = %s ORDER BY n.athlete_id, n.id DESC""", (coach_id,),
     )}
-    sessions = team_schedule(db, coach_id, end, end + timedelta(days=7))
+    sessions = db.execute(
+        """SELECT w.id, w.athlete_id, w.date, w.title, w.minutes, a.name, l.status
+           FROM workouts w JOIN athletes a ON a.id = w.athlete_id
+           LEFT JOIN workout_logs l ON l.workout_id = w.id
+           WHERE a.coach_account_id = %s AND w.date BETWEEN %s AND %s
+           ORDER BY w.date, lower(a.name), w.id""",
+        (coach_id, today, (end + timedelta(days=7)).isoformat()),
+    ).fetchall()
     next_sessions = {}
     for session in sessions:
         if not session["status"]:
@@ -302,14 +298,13 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
         elif analysis and analysis["review"] == "pending" and analysis["status"] == "review_required":
             task = ("Проверить заметки", "Агент передал решение тренеру", base + "?tab=analysis", "warning")
         elif not athlete["active"]:
-            task = ("Пригласить спортсмена", "Кабинет ещё не активирован", base + "?tab=settings#access", "neutral")
+            task = ("Пригласить спортсмена", "Кабинет ещё не активирован", base, "neutral")
         elif not athlete["next_session"]:
             task = ("Подготовить план", "На ближайшие дни нет занятий", base + "?tab=analysis", "neutral")
         elif athlete["last_checkin"] != today:
             task = ("Посмотреть журнал", "Сегодня ещё нет отметки самочувствия", base + "?tab=journal", "neutral")
         if task:
-            tasks.append({"athlete_id": athlete["id"], "name": athlete["name"], "title": task[0],
-                          "detail": task[1], "url": task[2], "tone": task[3]})
+            tasks.append({"name": athlete["name"], "title": task[0], "detail": task[1], "url": task[2], "tone": task[3]})
     return {
         "athletes": athletes, "tasks": tasks, "upcoming": sessions[:8], "upcoming_total": len(sessions),
         "summary": {
