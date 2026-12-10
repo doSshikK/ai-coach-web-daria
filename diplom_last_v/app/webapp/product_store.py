@@ -71,7 +71,6 @@ CREATE TABLE IF NOT EXISTS workout_logs (
     UNIQUE (athlete_id, workout_id)
 );
 CREATE INDEX IF NOT EXISTS logs_by_athlete ON workout_logs(athlete_id, date);
-CREATE UNIQUE INDEX IF NOT EXISTS unplanned_log ON workout_logs(athlete_id, date, title) WHERE workout_id IS NULL;
 CREATE TABLE IF NOT EXISTS checkins (
     athlete_id BIGINT NOT NULL REFERENCES athletes(id) DEFERRABLE INITIALLY IMMEDIATE,
     date DATE NOT NULL,
@@ -103,6 +102,15 @@ CREATE TABLE IF NOT EXISTS web_schema_migrations (
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO web_schema_migrations (version) VALUES (1) ON CONFLICT DO NOTHING;
+ALTER TABLE athletes ADD COLUMN IF NOT EXISTS ai_session_limit INTEGER
+    CHECK (ai_session_limit BETWEEN 1 AND 600);
+ALTER TABLE athletes ADD COLUMN IF NOT EXISTS min_rest_days INTEGER NOT NULL DEFAULT 0
+    CHECK (min_rest_days BETWEEN 0 AND 6);
+ALTER TABLE workout_logs ADD COLUMN IF NOT EXISTS submission_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS journal_submission ON workout_logs(athlete_id, submission_key)
+    WHERE submission_key IS NOT NULL;
+DROP INDEX IF EXISTS unplanned_log;
+INSERT INTO web_schema_migrations (version) VALUES (2) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS legacy_imports (
     source_hash TEXT PRIMARY KEY,
     counts JSONB NOT NULL,
@@ -209,6 +217,13 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
         )
     ]
     recovery = next((session for session in plan if session["recovery_title"]), None)
+    rest = athlete.get("min_rest_days", 0)
+    adjacent = db.execute(
+        """SELECT date FROM workouts WHERE athlete_id = %s
+           AND ((date BETWEEN %s AND %s) OR (date > %s AND date <= %s)) ORDER BY date, id""",
+        (athlete["id"], (end - timedelta(days=rest)).isoformat(), end.isoformat(),
+         (end + timedelta(days=7)).isoformat(), (end + timedelta(days=8 + rest)).isoformat()),
+    ).fetchall() if rest else []
     return {
         "athlete_id": f"athlete-{athlete['id']}",
         "goal": athlete["goal"],
@@ -217,10 +232,15 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
         "coach_method": athlete["coach_method"],
         "sessions_per_week": athlete["sessions_per_week"],
         "session_minutes": athlete["session_minutes"],
+        "hard_limits": {
+            "max_session_minutes": min(athlete["session_minutes"], athlete.get("ai_session_limit") or athlete["session_minutes"]),
+            "min_rest_days": athlete.get("min_rest_days", 0),
+        },
         "analysis_date": end.isoformat(),
         "training_log": journal,
         "wellbeing_log": checkins,
         "current_plan": plan,
+        "adjacent_sessions": adjacent,
         "coach_rules": {
             "review_fatigue_at": athlete["fatigue_limit"],
             "review_sleep_at": athlete["sleep_limit"],
@@ -249,13 +269,20 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
     athletes = db.execute(
         """SELECT a.*, EXISTS(SELECT 1 FROM accounts WHERE athlete_id = a.id) AS active,
                   c.date AS last_checkin, c.fatigue, c.sleep_quality, c.pain,
-                  c.date >= %s AND (c.pain <> '' OR c.fatigue >= a.fatigue_limit
-                                   OR c.sleep_quality <= a.sleep_limit) AS needs_attention
+                  alert.date AS alert_date, alert.fatigue AS alert_fatigue,
+                  alert.sleep_quality AS alert_sleep, alert.pain AS alert_pain,
+                  alert.date IS NOT NULL AS needs_attention
            FROM athletes a LEFT JOIN checkins c ON c.athlete_id = a.id
                 AND c.date = (SELECT MAX(date) FROM checkins WHERE athlete_id = a.id)
+           LEFT JOIN LATERAL (
+                SELECT date, fatigue, sleep_quality, pain FROM checkins
+                WHERE athlete_id = a.id AND date BETWEEN %s AND %s
+                  AND (pain <> '' OR fatigue >= a.fatigue_limit OR sleep_quality <= a.sleep_limit)
+                ORDER BY date DESC LIMIT 1
+           ) AS alert ON true
            WHERE a.coach_account_id = %s
            ORDER BY needs_attention DESC NULLS LAST, lower(a.name), a.id""",
-        ((end - timedelta(days=6)).isoformat(), coach_id),
+        ((end - timedelta(days=6)).isoformat(), today, coach_id),
     ).fetchall()
     latest = {row["athlete_id"]: row for row in db.execute(
         """SELECT DISTINCT ON (n.athlete_id) n.athlete_id, n.id, n.review, n.snapshot_hash,
@@ -288,9 +315,11 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
         base = f"/athletes/{athlete['id']}"
         task = None
         if athlete["needs_attention"]:
+            reason = ("Отмечена боль или дискомфорт" if athlete["alert_pain"] else
+                      f"Усталость {athlete['alert_fatigue']}/10 · сон {athlete['alert_sleep']}/10")
             task = ("Проверить самочувствие",
-                    f"Усталость {athlete['fatigue']}/10 · сон {athlete['sleep_quality']}/10",
-                    base + "?tab=journal", "warning")
+                    f"{athlete['alert_date']} · {reason}",
+                    base + f"?tab=journal#checkin-{athlete['alert_date']}", "warning")
         elif athlete["pending_draft"]:
             task = ("Проверить черновик ИИ", "План ждёт вашего решения", base + "?tab=analysis", "positive")
         elif analysis and analysis["review"] == "pending" and not fresh:

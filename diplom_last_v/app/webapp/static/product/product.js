@@ -38,7 +38,7 @@ for (const button of document.querySelectorAll("[data-back]")) {
 for (const form of document.querySelectorAll("form[data-journal]")) {
   const status = form.elements.status;
   const rpe = form.elements.rpe;
-  const workout = form.elements.workout_id;
+  const workout = form.querySelector("select[name=workout_id]") || form.querySelector("input[name=workout_id]");
   const title = form.elements.title;
   function updateFields() {
     rpe.disabled = status.value === "Пропущено";
@@ -49,6 +49,48 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
   status.addEventListener("change", updateFields);
   workout?.addEventListener("change", updateFields);
   updateFields();
+  if (workout?.matches("select:not(:disabled)")) {
+    let dirty = false;
+    const initial = workout.value;
+    form.addEventListener("input", (event) => { if (event.target !== workout) dirty = true; });
+    workout.addEventListener("change", () => {
+      if (dirty && !window.confirm("Открыть другую тренировку? Несохранённые изменения формы будут потеряны.")) {
+        workout.value = initial;
+        updateFields();
+        return;
+      }
+      const url = new URL(window.location.href);
+      url.search = "";
+      url.searchParams.set("tab", "journal");
+      if (workout.value) url.searchParams.set("planned", workout.value);
+      url.hash = "log-workout";
+      window.location.assign(url);
+    });
+  }
+}
+
+for (const form of document.querySelectorAll("form[data-checkin]")) {
+  const day = form.elements.day;
+  const initialDay = day.value;
+  let dirty = false;
+  form.addEventListener("input", (event) => { if (event.target !== day) dirty = true; });
+  day.addEventListener("change", () => {
+    if (!day.validity.valid) return;
+    if (dirty && !window.confirm("Открыть опрос за другой день? Несохранённые изменения формы будут потеряны.")) {
+      day.value = initialDay;
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "journal");
+    url.searchParams.set("checkin_day", day.value);
+    url.hash = "checkin-form";
+    window.location.assign(url);
+  });
+  const hasPain = form.elements.has_pain;
+  const pain = form.elements.pain;
+  function updatePain() { pain.disabled = !hasPain.checked; }
+  hasPain.addEventListener("change", updatePain);
+  updatePain();
 }
 
 const rosterFilter = document.querySelector("[data-roster-filter]");

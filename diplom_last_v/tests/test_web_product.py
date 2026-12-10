@@ -321,14 +321,15 @@ def test_new_data_during_generation_prevents_saving_outdated_draft(signed_in, mo
         assert db.execute("SELECT title FROM workouts WHERE id = 1").fetchone()["title"] == "Интервалы"
 
 
-def test_postgres_upserts_replace_existing_journal_and_checkin(signed_in):
+def test_journal_creates_separate_entries_and_checkin_updates_same_day(signed_in):
     coach,athlete,profile,today=signed_in
     data={'day':today.isoformat(),'title':'Лёгкий бег','status':'Выполнено','rpe':3,'notes':'Повторная запись'}
     assert athlete.post(f'{profile}/journal',data=data).status_code==200
     assert athlete.post(f'{profile}/checkins',data={'day':today.isoformat(),'fatigue':4,'sleep_quality':8}).status_code==200
     with store.connection() as db:
         logs=db.execute('SELECT rpe,notes FROM workout_logs WHERE athlete_id=1').fetchall()
-        assert len(logs)==1 and logs[0]['rpe']==3 and logs[0]['notes']=='Повторная запись'
+        assert len(logs)==2
+        assert any(row['rpe']==3 and row['notes']=='Повторная запись' for row in logs)
         assert db.execute('SELECT COUNT(*) AS count FROM checkins WHERE athlete_id=1').fetchone()['count']==1
 
 

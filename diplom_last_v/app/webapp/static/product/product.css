@@ -596,3 +596,6 @@ fieldset .help { margin-top: 8px; }
   .create-athlete-grid .form-panel,.onboarding-guide,.profile-form { padding:21px; }
   .logout-dialog-content { padding:25px 20px; }
 }
+
+.record-edit { display:inline-block; margin-top:12px; padding:7px 0; font-size:.875rem; font-weight:650; }
+.records li:target,.calendar-workout:target { outline:2px solid #6d946c; outline-offset:3px; border-radius:8px; }

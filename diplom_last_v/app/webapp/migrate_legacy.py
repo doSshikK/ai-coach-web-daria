@@ -10,7 +10,8 @@ from psycopg.types.json import Jsonb
 from app.webapp import product_store as store
 
 TABLES=('athletes','accounts','access_sessions','workouts','workout_logs','checkins','analyses')
-DEFAULTS={'training_context':'','coach_method':'','sessions_per_week':3,'session_minutes':45}
+DEFAULTS={'training_context':'','coach_method':'','sessions_per_week':3,'session_minutes':45,
+          'ai_session_limit':None,'min_rest_days':0}
 
 
 def canonical(rows):
@@ -36,6 +37,8 @@ def migrate(source: Path) -> dict:
             athlete['coach_account_id']=coach_ids[0]
     for analysis in records['analyses']:
         analysis['result']=json.loads(analysis['result'])
+    for entry in records['workout_logs']:
+        entry.setdefault('submission_key',None)
     counts={table:len(rows) for table,rows in records.items()}
     store.initialize()
     with store.connection() as db, store.write(db):

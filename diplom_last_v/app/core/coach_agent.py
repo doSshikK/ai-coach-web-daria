@@ -15,6 +15,38 @@ from app.core.groq_api import complete as groq_complete
 MODEL = model_label()
 
 logger = logging.getLogger(__name__)
+
+
+class DraftConstraintError(ValueError):
+    """Сообщение о проверяемом ограничении, безопасное для показа пользователю."""
+
+
+def verify_limits(week: dict, sessions: list[dict]) -> None:
+    limits = week.get("hard_limits", {})
+    maximum = min(week["session_minutes"], limits.get("max_session_minutes", week["session_minutes"]))
+    if any(item["minutes"] > maximum for item in sessions):
+        raise DraftConstraintError(f"Занятие превышает установленный лимит {maximum} мин.")
+    verify_rest_days(week, sessions)
+
+
+def verify_rest_days(week: dict, sessions: list[dict]) -> None:
+    rest = week.get("hard_limits", {}).get("min_rest_days", 0)
+    days = [date.fromisoformat(item["date"]) for item in sessions]
+    adjacent = [date.fromisoformat(item["date"]) for item in week.get("adjacent_sessions", [])]
+    if rest and (any(abs((day - neighbour).days) <= rest for day in days for neighbour in adjacent)
+                 or any(abs((day - other).days) <= rest for index, day in enumerate(days) for other in days[index + 1:])):
+        raise DraftConstraintError(f"Между занятиями требуется не меньше {rest} полных дней отдыха.")
+
+
+def verify_report_limits(week: dict, result: dict) -> None:
+    if result.get("draft_sessions"):
+        verify_limits(week, result["draft_sessions"])
+    elif result.get("draft_adjustments"):
+        verify_limits({**week, "adjacent_sessions": [],
+                       "hard_limits": {**week.get("hard_limits", {}), "min_rest_days": 0}}, result["draft_adjustments"])
+        proposed = {item["session_id"]: item for item in result["draft_adjustments"]}
+        candidate = [proposed.get(item["session_id"], item) for item in week["current_plan"]]
+        verify_rest_days(week, candidate)
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -101,6 +133,8 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"]) -> Assess
         "Первым делом проверь необходимость передачи тренеру, затем решай, допустим ли черновик. "
         "summary: не более двух коротких предложений. Каждое observation и reason: одно короткое предложение. " + task +
         " Учитывай вид спорта, цель, опыт, ограничения и coach_method. "
+        "hard_limits задаёт обязательные числовые ограничения: длительность не больше max_session_minutes, "
+        "между занятиями не меньше min_rest_days полных дней без занятий. Учитывай также уже назначенные занятия. "
         "Каждое занятие состоит из blocks: разминка, основная часть, завершение. "
         "В каждом блоке minutes — длительность целым числом, description — упражнения и усилие, "
         "без повторения минут в тексте. Сумма blocks.minutes не больше session_minutes. "
@@ -201,6 +235,7 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
                 "previous_title": previous["title"], "previous_minutes": previous["minutes"],
                 "change": f"{item.title} · {item.minutes} мин",
             })
+    verify_report_limits(week, result)
     return handoff(result, "draft_ready", draft.summary, "Проверьте черновик. После утверждения занятия появятся в плане спортсмена.")
 
 
@@ -234,6 +269,8 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
     try:
         draft = await request_draft(week, mode)
         return validated_report(week, draft, mode, result)
+    except DraftConstraintError as error:
+        raise ModelUnavailable(f"Черновик не прошёл проверку: {error} Изменения не сохранены. Повторите запрос или измените настройки тренера.") from error
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         logger.warning("Coach draft unavailable or invalid (%s)", type(error).__name__)
         raise ModelUnavailable(

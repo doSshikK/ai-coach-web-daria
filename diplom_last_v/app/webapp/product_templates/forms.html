@@ -11,6 +11,11 @@
     <label>До минут за занятие<input type="number" name="session_minutes" min="1" max="600" required value="{{ athlete.session_minutes if athlete else 45 }}"></label>
   </div>
   <label>Методика тренера<textarea name="coach_method" rows="4" maxlength="2400" placeholder="Принципы подбора нагрузки, допустимые упражнения, чередование занятий и восстановление">{{ athlete.coach_method if athlete else '' }}</textarea></label>
+  <div class="field-pair">
+    <label>Лимит длительности для ИИ, мин<input name="ai_session_limit" type="number" min="1" max="600" placeholder="Необязательно, например 30" value="{{ athlete.ai_session_limit or '' if athlete else '' }}"></label>
+    <label>Минимум дней отдыха между занятиями<input name="min_rest_days" type="number" min="0" max="6" value="{{ athlete.min_rest_days if athlete else 0 }}" required></label>
+  </div>
+  <p class="help">Эти числовые ограничения программа проверяет до сохранения и утверждения черновика. 0 — без обязательного перерыва. Остальные условия текстовой методики проверяет тренер.</p>
   <p class="help">ИИ использует эти сведения вместе с журналом. Укажите методику перед созданием черновика.</p>
 </details>
 {% endmacro %}
