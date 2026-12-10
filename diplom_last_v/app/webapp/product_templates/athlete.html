@@ -240,6 +240,7 @@
       <p class="profile-sport">{{ 'План недели' if data.kind == 'plan' else 'Разбор недели' }} · {{ 'Ответ ИИ' if data.source in ('ollama', 'groq') else 'Проверка данных и условий' }}</p>
       {% if data.model %}<p class="help">{{ data.model }}</p>{% endif %}
       <h2>{{ data.summary }}</h2>
+      {% if data.method_check %}<details class="signal-evidence"><summary>{{ 'Дополнительная проверка методики пройдена' if data.method_check.status == 'passed' else 'Нужно уточнить условия методики' }}</summary><ul class="analysis-list">{% for check in data.method_check.checks %}<li>{{ check|replace('max_session_minutes','лимит длительности')|replace('hard_limits','числовые ограничения')|replace('coach_method','методика тренера')|replace('planning_calendar','календарь') }}</li>{% endfor %}</ul><p class="help">Содержание сверено ИИ с условиями карточки. Окончательное решение принимает тренер.</p></details>{% endif %}
       {% if data.signals %}<h3>Наблюдения</h3><ul class="analysis-list">{% for signal in data.signals %}<li>{{ signal.observation }}{% if signal.evidence %}<details class="signal-evidence"><summary>Записи, на которые опирается вывод</summary>{% for record in signal.evidence %}<p>{{ record.date|day }} · {% if record.title is defined %}{{ record.title }} · {{ record.status }}{% if record.rpe is not none %} · RPE {{ record.rpe }}{% endif %}{% if record.notes %} · {{ record.notes }}{% endif %}{% else %}Усталость {{ record.fatigue }}/10 · сон {{ record.sleep_quality }}/10{% if record.pain %} · {{ record.pain }}{% endif %}{% endif %}</p>{% endfor %}</details>{% endif %}</li>{% endfor %}</ul>{% endif %}
       {% if data.draft_sessions %}<h3>Черновик на 7 дней</h3><ol class="ai-sessions">{% for session in data.draft_sessions %}<li><div class="record-title"><time>{{ session.date|day }}</time><strong>{{ session.title }}</strong><span class="badge neutral">{{ session.minutes }} мин</span></div><p class="record-note">{{ session.instructions }}</p><p class="ai-reason">Почему: {{ session.reason }}</p></li>{% endfor %}</ol><p class="help">В остальные дни занятия не назначены.</p>{% endif %}
       {% if data.draft_adjustments %}<h3>Предложение по плану</h3><ul class="ai-sessions">{% for change in data.draft_adjustments %}<li>{% if change.previous_title %}<p class="help">{{ change.date|day }} · Было: {{ change.previous_title }}, {{ change.previous_minutes }} мин</p>{% endif %}<strong>{{ change.change }}</strong>{% if change.instructions %}<p class="record-note">{{ change.instructions }}</p>{% endif %}<p class="ai-reason">{{ change.reason }}</p></li>{% endfor %}</ul>{% endif %}
@@ -248,7 +249,7 @@
       {% if item.review == 'pending' %}
       <form class="actions" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/review">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% if data.status == 'draft_ready' and item.fresh and item.is_latest %}
+        {% if data.status == 'draft_ready' and item.fresh and item.is_latest and data.method_check and data.method_check.status == 'passed' %}
           <button class="button primary" type="submit" name="review" value="approved">{{ 'Утвердить неделю' if data.draft_sessions else ('Утвердить замену' if data.draft_adjustments else 'Подтвердить план') }}</button>
         {% endif %}
         {% if data.status == 'draft_ready' %}
@@ -258,6 +259,7 @@
         {% endif %}
       </form>
       {% if not item.fresh %}<p class="help">Данные изменились после анализа. Для утверждения запустите его ещё раз.</p>{% endif %}
+      {% if data.status == 'draft_ready' and not data.method_check %}<p class="help">Повторите анализ: этому черновику нужна дополнительная проверка методики.</p>{% endif %}
       {% if not item.is_latest %}<p class="help">Есть более новый разбор. Для утверждения откройте последний результат выше.</p>{% endif %}
       {% else %}<p class="badge {{ 'positive' if item.review == 'approved' else 'neutral' }}">{{ {'approved': 'Подтверждён', 'declined': 'Отклонён', 'acknowledged': 'Просмотрен'}[item.review] }}</p>{% endif %}
     </article>

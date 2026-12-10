@@ -111,6 +111,37 @@ async def test_model_request_uses_real_context_and_validates_json(week, monkeypa
     assert "coach_method" in captured["messages"][1]["content"]
     assert "athlete_id" not in captured["messages"][1]["content"]
     assert captured["format"]["properties"]["adjustments"]
+    import json
+    calendar = json.loads(captured["messages"][1]["content"])["planning_calendar"]
+    assert calendar[0] == {"day_offset": 1, "date": "2026-11-19", "weekday": "четверг"}
+    assert calendar[-1] == {"day_offset": 7, "date": "2026-11-25", "weekday": "среда"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title,description", [
+    ("Лёгкий бег", "Спокойное вращение на велотренажёре"),
+    ("Велотренировка", "Спокойный кроль в бассейне"),
+])
+async def test_misnamed_modality_is_rejected(week, monkeypatch, title, description):
+    draft = assessment()
+    draft.adjustments[0].title = title
+    for block in draft.adjustments[0].blocks:
+        block.description = description
+    monkeypatch.setattr(agent, "request_draft", AsyncMock(return_value=draft))
+    with pytest.raises(ModelUnavailable, match="Название занятия"):
+        await agent.build_report(week)
+
+
+def test_title_check_allows_mixed_training_and_cycling_title():
+    for title, descriptions in (
+        ("Спокойная велотренировка", ["Лёгкое вращение", "Равномерное вращение", "Плавно снизить усилие"]),
+        ("Бег и велотренажёр", ["Ходьба", "Лёгкий бег, затем велотренажёр", "Ходьба"]),
+    ):
+        draft = assessment()
+        draft.adjustments[0].title = title
+        for block, description in zip(draft.adjustments[0].blocks, descriptions):
+            block.description = description
+        agent.verify_session_title(draft.adjustments[0])
 
 @pytest.mark.asyncio
 async def test_groq_result_records_the_actual_provider(week,monkeypatch):

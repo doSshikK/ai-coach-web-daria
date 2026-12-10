@@ -326,3 +326,32 @@ def test_v2_migration_keeps_legacy_data_and_is_idempotent(signed_in):
         person=db.execute('SELECT ai_session_limit,min_rest_days FROM athletes WHERE id=1').fetchone()
         assert person=={'ai_session_limit':None,'min_rest_days':0}
         assert db.execute("SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() AND indexname='unplanned_log'").fetchone() is None
+
+
+def test_fresh_old_report_without_method_review_requires_new_analysis(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(return_value=assessment(today)))
+    coach.post(profile + '/analysis')
+    with store.connection() as db:
+        db.execute("UPDATE analyses SET result=result-'method_check' WHERE id=1")
+    page = coach.get(profile + '?tab=analysis')
+    assert 'этому черновику нужна дополнительная проверка' in page.text
+    assert 'name="review" value="approved"' not in page.text
+    denied = coach.post(profile + '/analyses/1/review', data={'review': 'approved'})
+    assert denied.status_code == 409 and 'методике' in denied.text
+
+
+def test_failed_method_review_cannot_apply_or_expose_bad_changes(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(return_value=assessment(today)))
+    monkeypatch.setattr(agent, 'review_method', AsyncMock(return_value=agent.MethodReview(
+        verdict='revise', checks=['Название и нагрузка'],
+        issues=['Максимальный вес запрещён методикой.'], questions=[])))
+    page = coach.post(profile + '/analysis')
+    assert page.status_code == 200 and 'Нужно уточнить условия методики' in page.text
+    assert 'name="review" value="approved"' not in page.text
+    with store.connection() as db:
+        result = db.execute('SELECT result FROM analyses WHERE id=1').fetchone()['result']
+        assert result['draft_adjustments'] == [] and result['status'] == 'review_required'
+        assert db.execute('SELECT title FROM workouts WHERE id=1').fetchone()['title'] == 'Интервалы'
+    assert coach.post(profile + '/analyses/1/review', data={'review': 'approved'}).status_code == 409

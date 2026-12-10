@@ -867,6 +867,8 @@ def review_analysis(
                 raise HTTPException(409, "Есть более новый разбор. Откройте последний результат перед утверждением.")
             if result["status"] != "draft_ready":
                 raise HTTPException(409, "Сначала проверьте причину передачи и обновите данные.")
+            if result.get("method_check", {}).get("status") != "passed":
+                raise HTTPException(409, "Повторите анализ, чтобы проверить черновик по методике перед утверждением.")
             end = store.today()
             current = store.snapshot(db, athlete, end)
             if store.fingerprint(current) != analysis["snapshot_hash"]:

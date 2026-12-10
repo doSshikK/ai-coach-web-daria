@@ -8,6 +8,17 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 import pytest
+from unittest.mock import AsyncMock
+
+
+@pytest.fixture(autouse=True)
+def isolated_method_reviewer(monkeypatch):
+    """Existing unit tests isolate both model calls; review-specific tests replace this mock."""
+    from app.core import coach_agent as agent
+    reviewer = AsyncMock(return_value=agent.MethodReview(
+        verdict='passed', checks=['Методика тестового примера проверена.'], issues=[], questions=[]))
+    monkeypatch.setattr(agent, 'review_method', reviewer)
+    return reviewer
 
 
 @pytest.fixture(autouse=True)

@@ -12,7 +12,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core.groq_api import normalize_api_key,probe
-from app.core.llm_settings import LLMSettings,settings,save_env
+from app.core.llm_settings import LLMSettings,settings,save_env,DEFAULT_GROQ_MODEL
 from app.core.weekly import ModelUnavailable
 
 ENTRY_TOKEN=secrets.token_urlsafe(32)
@@ -37,7 +37,7 @@ def authorized(request):
 def page(request,status=200,message='',success=False):
     return templates.TemplateResponse(request=request,name='ai_setup.html',status_code=status,
         context={'account':None,'notice':None,'csrf':CSRF_TOKEN,'message':message,'success':success,
-                 'model':settings().model if settings().provider=='groq' else 'openai/gpt-oss-20b',
+                 'model':settings().model if settings().provider=='groq' else DEFAULT_GROQ_MODEL,
                  'has_key':bool(settings().api_key)})
 
 
@@ -66,7 +66,7 @@ def index(request:Request):
 
 
 @app.post('/connect')
-async def connect(request:Request,csrf:str=Form(),api_key:str=Form(''),model:str=Form('openai/gpt-oss-20b')):
+async def connect(request:Request,csrf:str=Form(),api_key:str=Form(''),model:str=Form(DEFAULT_GROQ_MODEL)):
     authorized(request)
     if not csrf.isascii() or not secrets.compare_digest(csrf,CSRF_TOKEN):raise HTTPException(403)
     if len(model)>100 or not model or any(c.isspace() for c in model) or any(c in model for c in ('\n','\r',"'")):

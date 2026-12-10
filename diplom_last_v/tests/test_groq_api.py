@@ -10,6 +10,13 @@ from app.webapp import ai_setup as wizard
 
 KEY='gsk_'+('fictional_key_'*4)
 
+
+def test_new_groq_connections_default_to_the_reviewed_model(tmp_path,monkeypatch):
+    monkeypatch.setattr(llm_settings,'ENV_PATH',tmp_path/'missing.env')
+    monkeypatch.setenv('AI_COACH_LLM_PROVIDER','groq')
+    monkeypatch.delenv('AI_COACH_GROQ_MODEL',raising=False)
+    assert llm_settings.settings().model=='openai/gpt-oss-120b'
+
 @pytest.mark.asyncio
 async def test_request_authentication_and_json_schema(monkeypatch):
     def respond(request):
@@ -31,6 +38,15 @@ async def test_bad_key_is_rejected_without_saving_response(monkeypatch):
     monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(lambda _:httpx.Response(401)),**kwargs))
     with pytest.raises(ModelUnavailable,match='отклонил ключ'):
         await api.probe(LLMSettings('groq','openai/gpt-oss-20b',KEY))
+
+
+@pytest.mark.asyncio
+async def test_json_generation_error_is_distinct_from_configuration_error(monkeypatch):
+    real=httpx.AsyncClient
+    monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(
+        lambda _:httpx.Response(400,json={'error':{'code':'json_validate_failed'}})),**kwargs))
+    with pytest.raises(api.StructuredResponseError):
+        await api.complete(LLMSettings('groq','openai/gpt-oss-20b',KEY),[],{'type':'object'})
 
 
 def test_wizard_stores_secret_without_echoing_it(tmp_path,monkeypatch):
