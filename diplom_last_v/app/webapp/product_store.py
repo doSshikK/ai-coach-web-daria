@@ -334,10 +334,41 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
             task = ("Посмотреть журнал", "Сегодня ещё нет отметки самочувствия", base + "?tab=journal", "neutral")
         if task:
             tasks.append({"name": athlete["name"], "title": task[0], "detail": task[1], "url": task[2], "tone": task[3]})
+    history = db.execute(
+        """SELECT w.date, l.status FROM workouts w JOIN athletes a ON a.id=w.athlete_id
+           LEFT JOIN workout_logs l ON l.workout_id=w.id
+           WHERE a.coach_account_id=%s AND w.date BETWEEN %s AND %s""",
+        (coach_id, (end-timedelta(days=6)).isoformat(), today),
+    ).fetchall()
+    activity = []
+    for offset in range(6, -1, -1):
+        day = (end-timedelta(days=offset)).isoformat()
+        items = [item for item in history if item["date"] == day]
+        activity.append({"date": day, "planned": len(items),
+                         "done": sum(item["status"] == "Выполнено" for item in items)})
+    total = len(history)
+    completed = sum(item["status"] == "Выполнено" for item in history)
     return {
         "athletes": athletes, "tasks": tasks, "upcoming": sessions[:8], "upcoming_total": len(sessions),
+        "activity": activity, "activity_max": max([item["planned"] for item in activity] + [1]),
+        "week_totals": {"planned": total, "done": completed,
+                        "partial": sum(item["status"] == "Частично" for item in history),
+                        "percent": round(100*completed/total) if total else 0},
         "summary": {
             "athletes": len(athletes), "today_sessions": sum(s["date"] == today for s in sessions),
             "today_checkins": sum(a["last_checkin"] == today for a in athletes), "pending_drafts": pending,
         },
     }
+
+
+def coach_calendar(db: psycopg.Connection, coach_id: int, monday: date) -> list[dict]:
+    rows = db.execute(
+        """SELECT w.id,w.athlete_id,w.date,w.title,w.minutes,a.name,l.status
+           FROM workouts w JOIN athletes a ON a.id=w.athlete_id
+           LEFT JOIN workout_logs l ON l.workout_id=w.id
+           WHERE a.coach_account_id=%s AND w.date BETWEEN %s AND %s ORDER BY w.date,a.name,w.id""",
+        (coach_id, monday.isoformat(), (monday+timedelta(days=6)).isoformat()),
+    ).fetchall()
+    return [{"date": (monday+timedelta(days=i)).isoformat(),
+             "workouts": [item for item in rows if item["date"] == (monday+timedelta(days=i)).isoformat()]}
+            for i in range(7)]

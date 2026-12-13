@@ -1,8 +1,9 @@
 {% extends "layout.html" %}
 {% from "forms.html" import profile_fields, workout_fields %}
+{% from "ui.html" import icon, ring %}
 {% block title %}{{ athlete.name }} · AI Coach{% endblock %}
 {% block content %}
-{% if coach %}<a class="back-link" href="/">← Все спортсмены</a>{% endif %}
+{% if coach %}<a class="back-link" href="/?view=team">← Все спортсмены</a>{% endif %}
 <section class="profile">
   <div class="profile-left">
     <span class="avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span>
@@ -21,57 +22,24 @@
 </nav>
 
 {% if tab == 'overview' %}
-<div class="stat-grid">
-  <div class="stat"><span class="stat-symbol" aria-hidden="true">✓</span><span>Тренировок за 7 дней</span><strong>{{ week.training_log|rejectattr('status', 'equalto', 'Пропущено')|list|length }}</strong></div>
-  <div class="stat"><span class="stat-symbol amber" aria-hidden="true">↗</span><span>Сумма усилий (RPE)</span><strong>{{ week.metrics.total_rpe }}</strong></div>
-  <div class="stat"><span class="stat-symbol green" aria-hidden="true">＋</span><span>Последнее самочувствие</span><strong>{{ (week.metrics.wellness|string + '/100') if week.metrics.wellness is not none else '—' }}</strong></div>
+{% set last = week.wellbeing_log[-1] if week.wellbeing_log else none %}
+<div class="stat-grid athlete-stats">
+  <div class="stat"><span class="stat-icon blue">{{ icon('dumbbell') }}</span><div><span>Тренировок за 7 дней</span><strong>{{ week.training_log|rejectattr('status','equalto','Пропущено')|list|length }}</strong><small>Включая частично выполненные</small></div></div>
+  <div class="stat"><span class="stat-icon green">{{ icon('check') }}</span><div><span>Полностью выполнено</span><strong>{{ progress }}<em> / {{ scheduled }}</em></strong><small>По плану этой недели</small></div></div>
+  <div class="stat"><span class="stat-icon purple">{{ icon('activity') }}</span><div><span>Последняя усталость</span><strong>{{ last.fatigue if last else '—' }}{% if last %}<em> / 10</em>{% endif %}</strong><small>{{ last.date|day if last else 'Пока нет отметки' }} · выше — больше усталость</small></div></div>
+  <div class="stat"><span class="stat-icon cyan">{{ icon('clock') }}</span><div><span>Последнее качество сна</span><strong>{{ last.sleep_quality if last else '—' }}{% if last %}<em> / 10</em>{% endif %}</strong><small>{{ last.date|day if last else 'Пока нет отметки' }} · выше — лучше сон</small></div></div>
 </div>
-<section class="panel progress-panel" aria-labelledby="progress-heading">
-  <div class="progress-details">
-    <h2 id="progress-heading">Выполнение плана на этой неделе</h2>
-    {% if scheduled %}
-      <div class="progress-value"><strong>{{ progress }}</strong> из {{ scheduled }} тренировок</div>
-      <progress max="{{ scheduled }}" value="{{ progress }}" aria-labelledby="progress-heading"></progress>
-      {% if upcoming %}<p>Далее {{ upcoming.date|day }} · {{ upcoming.title }}</p>{% endif %}
-    {% else %}<p>Добавленные тренировки появятся здесь и в календаре.</p>{% endif %}
-  </div>
-  <a class="button secondary" href="/athletes/{{ athlete.id }}?tab=calendar">Открыть календарь <span aria-hidden="true">↗</span></a>
-</section>
-<div class="work-grid">
-  <section class="panel">
-    <div class="section-head"><h2>Динамика самочувствия</h2><a class="text-link" href="/athletes/{{ athlete.id }}?tab=journal">Журнал</a></div>
-    {% if week.wellbeing_log %}<div class="checkin-chart">
-    <div class="checkin-chart-head"><span>Дата</span><span>Усталость</span><span>Качество сна</span></div>
-    {% for item in week.wellbeing_log %}
-      <div class="checkin-chart-row">
-        <time datetime="{{ item.date }}">{{ item.date|day }}</time>
-        <span class="metric-bar fatigue"><meter min="0" max="10" value="{{ item.fatigue }}" aria-label="Усталость из 10"></meter>{{ item.fatigue }}/10</span>
-        <span class="metric-bar sleep"><meter min="0" max="10" value="{{ item.sleep_quality }}" aria-label="Качество сна из 10"></meter>{{ item.sleep_quality }}/10</span>
-      </div>
-    {% endfor %}</div>
-    {% else %}<p class="empty-state">Опросы за последние семь дней появятся здесь после заполнения журнала.</p>{% endif %}
-  </section>
-  {% if coach %}
-  <section class="panel form-panel">
-    <h2>Настройки карточки</h2>
-    <form class="stack" action="/athletes/{{ athlete.id }}/profile" method="post">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      {{ profile_fields(athlete) }}
-      <fieldset><legend>Когда передать тренеру</legend>
-        <div class="field-pair"><label>Усталость от<input name="fatigue_limit" type="number" min="1" max="10" value="{{ athlete.fatigue_limit }}" required></label>
-        <label>Качество сна до<input name="sleep_limit" type="number" min="1" max="10" value="{{ athlete.sleep_limit }}" required></label></div>
-        <p class="help">Оба порога включительные, по шкале от 1 до 10. Отметка о боли всегда передаётся тренеру.</p>
-      </fieldset>
-      <button class="button secondary" type="submit">Сохранить настройки</button>
-    </form>
-  </section>
-  {% else %}
-  <section class="panel form-panel">
-    <h2>После тренировки</h2><p>Запишите выполненное занятие и оцените самочувствие. Тренер увидит записи в своей карточке.</p>
-    <a class="button primary" href="/athletes/{{ athlete.id }}?tab=journal">Открыть журнал</a>
-  </section>
-  {% endif %}
+<div class="athlete-overview-grid">
+<section class="panel athlete-progress" aria-labelledby="progress-heading"><div class="section-head"><div><h2 id="progress-heading">Выполнение плана на этой неделе</h2><p class="help">Полностью выполненные занятия</p></div>{{ icon('target') }}</div><progress class="visually-hidden" max="{{ scheduled or 1 }}" value="{{ progress }}" aria-labelledby="progress-heading"></progress><div class="athlete-progress-body">{{ ring(((100*progress/scheduled)|round|int) if scheduled else 0,'плана недели') }}<div><div class="progress-value"><strong>{{ progress }}</strong> из {{ scheduled }} тренировок</div>{% if partial %}<p class="partial-note">{{ partial }} · выполнено частично</p>{% endif %}<p class="help">{% if scheduled %}Каждый отчёт помогает тренеру видеть вашу нагрузку.{% else %}Здесь появится прогресс, когда тренер добавит занятия.{% endif %}</p><a class="text-link" href="?tab=calendar">Открыть календарь {{ icon('arrow') }}</a></div></div></section>
+<section class="panel next-session-panel"><div class="section-head"><div><h2>Ближайшая тренировка</h2><p class="help">Ваш следующий шаг</p></div>{{ icon('calendar') }}</div>{% if upcoming %}<div class="next-session-content"><span class="badge blue-badge">{{ 'Сегодня' if upcoming.date == today else upcoming.date|day }} · {{ upcoming.minutes }} мин</span><h3>{{ upcoming.title }}</h3>{% if upcoming.instructions %}<p>{{ upcoming.instructions }}</p>{% else %}<p>Подробности занятия доступны в вашем плане.</p>{% endif %}<a class="button primary" href="{{ '?tab=journal&planned=' ~ upcoming.id ~ '#log-workout' if not coach and upcoming.date <= today else '?tab=plan' }}">{{ icon('book' if not coach and upcoming.date <= today else 'arrow') }} {{ 'Записать результат' if not coach and upcoming.date <= today else 'Открыть план' }}</a></div>{% else %}<div class="dashboard-empty"><span class="empty-symbol">{{ icon('calendar') }}</span><h3>Впереди пока нет занятий</h3><p>{{ 'Добавьте занятие в план или подготовьте черновик с ИИ.' if coach else 'Тренер добавит новые занятия в ваш план.' }}</p><a class="button secondary" href="?tab=plan">Открыть план</a></div>{% endif %}</section>
 </div>
+<div class="athlete-overview-grid">
+<section class="panel wellbeing-panel"><div class="section-head"><div><h2>Динамика самочувствия</h2><p class="help">Ваши оценки за последние 7 дней</p></div><a class="text-link" href="?tab=journal">Журнал {{ icon('arrow') }}</a></div>
+{% if week.wellbeing_log %}{% set n=week.wellbeing_log|length %}<div class="wellbeing-plot"><div class="legend"><i class="dot purple-dot"></i> Усталость <i class="dot green-dot"></i> Качество сна</div><svg class="wellbeing-svg" viewBox="0 0 340 156" role="img" aria-label="Динамика оценок усталости и качества сна от 1 до 10"><g class="plot-grid">{% for y in (22,66,110) %}<path d="M26 {{ y }}H324"/>{% endfor %}</g><g class="plot-labels"><text x="3" y="26">10</text><text x="9" y="70">5</text><text x="9" y="114">0</text></g><polyline class="sleep-line" points="{% for item in week.wellbeing_log %}{{ 28+loop.index0*(290/(n-1 if n>1 else 1)) }},{{ 110-item.sleep_quality*8.8 }} {% endfor %}"/><polyline class="fatigue-line" points="{% for item in week.wellbeing_log %}{{ 28+loop.index0*(290/(n-1 if n>1 else 1)) }},{{ 110-item.fatigue*8.8 }} {% endfor %}"/>{% for item in week.wellbeing_log %}{% set x=28+loop.index0*(290/(n-1 if n>1 else 1)) %}<circle class="sleep-point" cx="{{ x }}" cy="{{ 110-item.sleep_quality*8.8 }}" r="3"/><circle class="fatigue-point" cx="{{ x }}" cy="{{ 110-item.fatigue*8.8 }}" r="3"/><text class="plot-date" x="{{ x }}" y="144" text-anchor="{{ 'start' if loop.first else 'end' if loop.last else 'middle' }}">{{ item.date|day }}</text>{% endfor %}</svg></div><details class="chart-data"><summary>Показать оценки по дням</summary><div class="checkin-chart"><div class="checkin-chart-head"><span>Дата</span><span>Усталость</span><span>Качество сна</span></div>{% for item in week.wellbeing_log %}<div class="checkin-chart-row"><time>{{ item.date|day }}</time><span>{{ item.fatigue }}/10</span><span>{{ item.sleep_quality }}/10</span></div>{% endfor %}</div></details>
+{% else %}<div class="dashboard-empty"><span class="empty-symbol">{{ icon('activity') }}</span><h3>Начните с отметки самочувствия</h3><p>Оценки сна и усталости помогут тренеру увидеть динамику.</p>{% if not coach %}<a class="button secondary" href="?tab=journal#checkin-form">Отметить самочувствие</a>{% endif %}</div>{% endif %}</section>
+<section class="panel personal-assistant"><span class="assistant-orb">{{ icon('spark') }}</span><div><p class="profile-sport">{{ 'ИИ-помощник тренера' if coach else 'Тренер рядом' }}</p><h2>{{ 'От данных — к понятному плану' if coach else 'Как прошла тренировка?' }}</h2><p>{{ 'Агент разберёт журнал, учтёт вашу методику и предложит черновик. Вы сможете проверить источники и утвердить изменения.' if coach else 'Запишите результат и самочувствие. Так тренер сможет учитывать ваши ощущения при подготовке следующих занятий.' }}</p><a class="button {{ 'primary' if coach else 'secondary' }}" href="{{ '?tab=analysis' if coach else '?tab=journal#checkin-form' }}">{{ icon('spark' if coach else 'activity') }} {{ 'Открыть ИИ-анализ' if coach else 'Отметить самочувствие' }}</a></div></section>
+</div>
+{% if coach %}<details class="panel profile-settings" id="profile-settings"><summary>{{ icon('settings') }} Настройки карточки <span>Цель, методика и ограничения</span>{{ icon('chevron') }}</summary><section class="form-panel"><h2>Данные спортсмена</h2><form class="stack" action="/athletes/{{ athlete.id }}/profile" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ profile_fields(athlete) }}<fieldset><legend>Когда передать тренеру</legend><div class="field-pair"><label>Усталость от<input name="fatigue_limit" type="number" min="1" max="10" value="{{ athlete.fatigue_limit }}" required></label><label>Качество сна до<input name="sleep_limit" type="number" min="1" max="10" value="{{ athlete.sleep_limit }}" required></label></div><p class="help">Оба порога включительные. Отметка о боли всегда передаётся тренеру.</p></fieldset><button class="button primary" type="submit">Сохранить настройки</button></form></section></details>{% endif %}
 
 {% elif tab == 'calendar' %}
 <section class="panel calendar-panel" aria-labelledby="calendar-heading">
@@ -213,7 +181,7 @@
     <h2>ИИ-помощник</h2>
     <p>Разбирает записи за 7 дней, объясняет наблюдения и готовит персональные занятия на следующие 7 дней.</p>
     <div class="ai-context"><strong>Контекст спортсмена</strong><span>{{ athlete.sport }} · {{ athlete.sessions_per_week }} занятия · до {{ athlete.session_minutes }} мин</span>
-      <a class="text-link" href="?tab=overview">{{ 'Методика задана · изменить' if athlete.coach_method else 'Добавить методику тренера' }} ↗</a>
+      <a class="text-link" href="?tab=overview#profile-settings">{{ 'Методика задана · изменить' if athlete.coach_method else 'Добавить методику тренера' }} ↗</a>
     </div>
     <h3>Создать новую неделю</h3>
     <p class="help">Для недели без запланированных занятий. ИИ подберёт содержание, длительность и объяснит выбор.</p>

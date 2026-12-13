@@ -1,0 +1,32 @@
+{% from 'icons.html' import icon %}
+
+{% macro roster(athletes, compact=false) %}
+<section class="panel roster-panel {{ 'compact-roster' if compact }}" id="team" aria-labelledby="team-heading">
+  <div class="section-head"><div><h2 id="team-heading">{{ 'Моя команда' if compact else 'Спортсмены' }} <span class="heading-count">{{ athletes|length }}</span></h2><p class="help">Планы, самочувствие и прогресс каждого</p></div><a class="text-link" href="{{ '/?view=team' if compact else '/athletes/new' }}">{{ 'Вся команда' if compact else 'Добавить спортсмена' }} {{ icon('arrow' if compact else 'plus') }}</a></div>
+  {% if athletes %}
+  {% if not compact %}<div class="team-filters" data-roster-filter hidden><label class="search-field"><span class="visually-hidden">Поиск спортсменов</span><input type="search" placeholder="Поиск по ФИО или виду спорта" data-roster-search></label><label class="filter-toggle"><input type="checkbox" data-roster-attention> Только требуют внимания</label></div>{% endif %}
+  <ul class="coach-roster">
+    {% for member in (athletes[:4] if compact else athletes) %}<li data-roster-member data-search="{{ member.name }} {{ member.sport }}" data-attention="{{ 1 if member.needs_attention else 0 }}">
+      <div class="roster-identity"><span class="person-avatar tone-{{ loop.index0 % 4 }}" aria-hidden="true">{% for word in member.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span><div><a href="/athletes/{{ member.id }}">{{ member.name }}</a><span>{{ member.sport }}</span></div></div>
+      <div class="roster-wellbeing"><span class="badge {{ 'warning' if member.needs_attention else 'positive' if member.active else 'neutral' }}">{{ 'Проверить самочувствие' if member.needs_attention else 'Кабинет активен' if member.active else 'Ожидает активации' }}</span><small>{{ 'Опрос: ' ~ (member.last_checkin|day) if member.last_checkin else 'Нет отметки самочувствия' }}</small></div>
+      {% if not compact %}<div class="roster-next"><small>Ближайшее занятие</small><span>{{ (member.next_session.date|day) ~ ' · ' ~ member.next_session.title if member.next_session else 'Пока нет в плане' }}</span></div>{% endif %}
+      <nav class="roster-actions" aria-label="Действия: {{ member.name }}"><a href="/athletes/{{ member.id }}?tab=plan">План</a><a href="/athletes/{{ member.id }}?tab=analysis" class="ai-link">{{ icon('spark') }} ИИ-анализ{% if member.pending_draft %}<span class="visually-hidden"> · ждёт решения</span>{% endif %}</a></nav>
+    </li>{% endfor %}
+  </ul><p class="empty-state" data-roster-empty role="status" hidden>Спортсменов с такими условиями поиска нет.</p>
+  {% else %}<div class="onboarding-empty"><span class="empty-symbol">{{ icon('users') }}</span><h2>Начните с первого спортсмена</h2><p>Добавьте карточку, задайте цель и методику, затем пригласите спортсмена в его кабинет.</p><a class="button primary" href="/athletes/new">{{ icon('plus') }} Добавить первого спортсмена</a></div>{% endif %}
+</section>
+{% endmacro %}
+
+{% macro schedule(sessions, total, today) %}
+<section class="panel dashboard-panel" id="schedule" aria-labelledby="schedule-heading"><div class="section-head"><div><h2 id="schedule-heading">Ближайшие тренировки</h2><p class="help">Сегодня и следующие 7 дней</p></div><a class="text-link" href="/?view=schedule">Календарь {{ icon('arrow') }}</a></div>
+{% if sessions %}<ul class="schedule-list">{% for session in sessions[:4] %}<li><time datetime="{{ session.date }}" class="schedule-date {{ 'is-today' if session.date == today }}">{{ 'Сегодня' if session.date == today else session.date|day }}</time><div><a href="/athletes/{{ session.athlete_id }}?tab=calendar&week={{ session.date|week_offset }}#workout-{{ session.id }}">{{ session.title }}</a><span>{{ session.name }}</span></div><span class="badge {{ 'positive' if session.status == 'Выполнено' else 'neutral' }}">{{ session.status or (session.minutes|string ~ ' мин') }}</span></li>{% endfor %}</ul>{% if total > 4 %}<p class="panel-footnote">Ещё {{ total-4 }} · <a href="/?view=schedule">Открыть расписание команды</a></p>{% endif %}
+{% else %}<div class="dashboard-empty"><span class="empty-symbol">{{ icon('calendar') }}</span><h3>Впереди свободная неделя</h3><p>Выберите спортсмена и добавьте занятия в его план.</p><a class="text-link" href="/?view=team">Выбрать спортсмена {{ icon('arrow') }}</a></div>{% endif %}</section>
+{% endmacro %}
+
+{% macro task_list(tasks) %}
+<section class="panel dashboard-panel" id="coach-tasks" aria-labelledby="tasks-heading"><div class="section-head"><div><h2 id="tasks-heading">Требует внимания</h2><p class="help">Что стоит проверить сегодня</p></div><span class="badge {{ 'warning' if tasks else 'positive' }}">{{ tasks|length }}</span></div>
+{% if tasks %}<ul class="task-list">{% for task in tasks[:4] %}<li><a href="{{ task.url }}"><span class="task-icon {{ task.tone }}">{{ icon('activity' if task.tone == 'warning' else 'spark' if task.tone == 'positive' else 'book') }}</span><span><strong>{{ task.title }}</strong><span>{{ task.name }}</span><small>{% if task.detail[:2] == '20' %}{{ task.detail[:10]|day }}{{ task.detail[10:] }}{% else %}{{ task.detail }}{% endif %}</small></span><span class="task-action">Открыть {{ icon('arrow') }}</span></a></li>{% endfor %}</ul>{% if tasks|length > 4 %}<p class="panel-footnote">Все {{ tasks|length }} задач доступны в карточках спортсменов.</p>{% endif %}
+{% else %}<div class="dashboard-empty"><span class="empty-symbol">{{ icon('check') }}</span><h3>На сегодня всё спокойно</h3><p>Здесь появятся отметки, которым нужно ваше внимание.</p></div>{% endif %}</section>
+{% endmacro %}
+
+{% macro ring(percent,label='плана выполнено') %}<div class="progress-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="50"/><circle class="ring-fill" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="{{ percent }} 100" transform="rotate(-90 60 60)"/></svg><div><strong>{{ percent }}%</strong><span>{{ label }}</span></div></div>{% endmacro %}

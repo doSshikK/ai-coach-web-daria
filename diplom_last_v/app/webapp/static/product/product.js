@@ -1,4 +1,52 @@
 "use strict";
+document.body.classList.add("has-navigation-js");
+const navigationToggle = document.querySelector("[data-nav-toggle]");
+navigationToggle?.addEventListener("click", () => {
+  const sidebar = navigationToggle.closest(".sidebar");
+  const open = sidebar.toggleAttribute("data-open");
+  navigationToggle.setAttribute("aria-expanded", String(open));
+  navigationToggle.setAttribute("aria-label", open ? "Закрыть меню" : "Открыть меню");
+});
+
+const journalForms = [...document.querySelectorAll("form[data-journal],form[data-checkin]")];
+function journalValues(form, ignoredName) {
+  return [...form.elements].filter(field => field.name && !["csrf", "submission_key", ignoredName].includes(field.name))
+    .map(field => [field.name, field.type === "checkbox" ? field.checked : field.value]);
+}
+const journalBaselines = new Map(journalForms.map(form => [form, journalValues(form)]));
+function hasJournalChanges(changedForm, ignoredName) {
+  return journalForms.some(form => {
+    const ignored = form === changedForm ? ignoredName : undefined;
+    const initial = journalBaselines.get(form).filter(([name]) => name !== ignored);
+    return JSON.stringify(initial) !== JSON.stringify(journalValues(form, ignored));
+  });
+}
+
+const journalNavigationDialog = document.getElementById("journal-navigation-dialog");
+let journalNavigationPending = false;
+function confirmJournalNavigation() {
+  if (!journalNavigationDialog?.showModal) return Promise.resolve(window.confirm("Несохранённые изменения будут потеряны. Перейти?"));
+  return new Promise(resolve => {
+    journalNavigationDialog.returnValue = "stay";
+    journalNavigationDialog.querySelector("[data-keep-journal]").onclick = () => journalNavigationDialog.close("stay");
+    journalNavigationDialog.querySelector("[data-leave-journal]").onclick = () => journalNavigationDialog.close("leave");
+    journalNavigationDialog.addEventListener("close", () => resolve(journalNavigationDialog.returnValue === "leave"), {once:true});
+    journalNavigationDialog.showModal();
+  });
+}
+
+function openLinkedDetails() {
+  if (!location.hash) return;
+  const target = document.getElementById(location.hash.slice(1));
+  if (target?.tagName === "DETAILS") target.open = true;
+}
+openLinkedDetails();
+window.addEventListener("hashchange", openLinkedDetails);
+document.addEventListener("click", event => {
+  for (const menu of document.querySelectorAll(".profile-menu[open]")) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
+});
 
 for (const form of document.querySelectorAll("form[data-async-label]")) {
   const submit = form.querySelector("button[type=submit]");
@@ -50,13 +98,14 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
   workout?.addEventListener("change", updateFields);
   updateFields();
   if (workout?.matches("select:not(:disabled)")) {
-    let dirty = false;
     const initial = workout.value;
-    form.addEventListener("input", (event) => { if (event.target !== workout) dirty = true; });
-    workout.addEventListener("change", () => {
-      if (dirty && !window.confirm("Открыть другую тренировку? Несохранённые изменения формы будут потеряны.")) {
+    workout.addEventListener("change", async () => {
+      if (journalNavigationPending) return;
+      journalNavigationPending = true;
+      if (hasJournalChanges(form, "workout_id") && !await confirmJournalNavigation()) {
         workout.value = initial;
         updateFields();
+        journalNavigationPending = false;
         return;
       }
       const url = new URL(window.location.href);
@@ -72,12 +121,12 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
 for (const form of document.querySelectorAll("form[data-checkin]")) {
   const day = form.elements.day;
   const initialDay = day.value;
-  let dirty = false;
-  form.addEventListener("input", (event) => { if (event.target !== day) dirty = true; });
-  day.addEventListener("change", () => {
-    if (!day.validity.valid) return;
-    if (dirty && !window.confirm("Открыть опрос за другой день? Несохранённые изменения формы будут потеряны.")) {
+  day.addEventListener("change", async () => {
+    if (!day.validity.valid || journalNavigationPending) return;
+    journalNavigationPending = true;
+    if (hasJournalChanges(form, "day") && !await confirmJournalNavigation()) {
       day.value = initialDay;
+      journalNavigationPending = false;
       return;
     }
     const url = new URL(window.location.href);

@@ -112,6 +112,8 @@ def week_offset_for(value: str) -> int:
 
 
 templates.env.filters.update(day=display_date, stamp=display_timestamp, week_offset=week_offset_for)
+templates.env.filters["given_name"] = lambda name: name.split()[1] if len(name.split()) > 1 else name
+templates.env.globals["workspace_date"] = lambda: f"{WEEKDAYS[store.today().weekday()]}, {display_date(store.today().isoformat())}"
 
 
 def db_connection():
@@ -405,7 +407,9 @@ def readiness(db: DB):
 
 
 @app.get("/")
-def home(request: Request, db: DB, account: Account):
+def home(request: Request, db: DB, account: Account,
+         view: Literal["overview", "team", "schedule", "assistant"] = "overview",
+         week: Annotated[int, Query(ge=-52, le=52)] = 0):
     if account is None:
         return redirect("/login")
     if account["role"] == "athlete":
@@ -413,8 +417,10 @@ def home(request: Request, db: DB, account: Account):
                         request.query_params.get("notice") in NOTICES else None)
     today = store.today()
     dashboard = store.coach_dashboard(db, account["id"], today)
+    calendar = store.coach_calendar(db, account["id"], today-timedelta(days=today.weekday())+timedelta(weeks=week)) if view == "schedule" else []
     return render(request, "team.html", account=account, today=today.isoformat(),
-                  today_label=f"{WEEKDAYS[today.weekday()]}, {display_date(today.isoformat())}", **dashboard)
+                  today_label=f"{WEEKDAYS[today.weekday()]}, {display_date(today.isoformat())}",
+                  view=view, calendar=calendar, week_offset=week, weekdays=WEEKDAYS, **dashboard)
 
 
 @app.get("/profile")
@@ -611,8 +617,11 @@ def athlete_page(
         workouts = [item for entry in scheduled for item in entry["workouts"]]
         context.update(
             progress=sum(item["status"] == "Выполнено" for item in workouts),
+            partial=sum(item["status"] == "Частично" for item in workouts),
             scheduled=len(workouts),
-            upcoming=next((item for item in workouts if item["date"] >= today.isoformat() and not item["status"]), None),
+            upcoming=db.execute("""SELECT w.* FROM workouts w WHERE w.athlete_id=%s AND w.date>=%s
+                                  AND NOT EXISTS(SELECT 1 FROM workout_logs l WHERE l.workout_id=w.id)
+                                  ORDER BY w.date,w.id LIMIT 1""", (athlete_id,today.isoformat())).fetchone(),
         )
     elif tab == "calendar":
         monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week)

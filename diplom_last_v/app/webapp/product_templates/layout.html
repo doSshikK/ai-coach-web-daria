@@ -1,55 +1,29 @@
-<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AI Coach — планы тренировок, журнал и анализ нагрузки для тренеров и спортсменов.">
-  <meta name="theme-color" content="#14251f">
-  <title>{% block title %}AI Coach{% endblock %}</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/product.css?v={{ asset_versions['product.css'] }}">
-  <script src="/static/product.js?v={{ asset_versions['product.js'] }}" defer></script>
-</head>
+{% from 'icons.html' import icon %}
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Coach — планы тренировок, журнал и анализ для тренеров и спортсменов."><meta name="theme-color" content="#f6f8fe"><title>{% block title %}AI Coach{% endblock %}</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/product.css?v={{ asset_versions['product.css'] }}"><script src="/static/product.js?v={{ asset_versions['product.js'] }}" defer></script></head>
 <body class="{{ 'workspace role-' ~ account.role if account else 'public' }}">
-  {% if account %}
-  <aside class="sidebar" aria-label="Навигация кабинета">
-    <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AI<span class="brand-accent">Coach</span></span></a>
-    <nav class="side-nav" aria-label="Разделы">
-      {% if account.role == 'coach' %}
-        <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Обзор</a>
-        <a href="/#team"><span class="nav-glyph" aria-hidden="true">♧</span>Спортсмены</a>
-        <a href="/athletes/new" {% if request.url.path == '/athletes/new' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">＋</span>Добавить спортсмена</a>
-        <a href="/profile" {% if request.url.path == '/profile' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◯</span>Мой профиль</a>
-        {% if athlete %}<a class="selected-athlete" href="/athletes/{{ athlete.id }}" aria-current="page"><span class="nav-glyph" aria-hidden="true">↳</span><span>{{ athlete.name }}</span></a>{% endif %}
-      {% else %}
-        <a href="/athletes/{{ account.athlete_id }}" {% if tab == 'overview' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">◫</span>Мой кабинет</a>
-        <a href="/athletes/{{ account.athlete_id }}?tab=calendar" {% if tab == 'calendar' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">▦</span>Календарь</a>
-        <a href="/athletes/{{ account.athlete_id }}?tab=journal" {% if tab == 'journal' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">≡</span>Журнал</a>
-      {% endif %}
-    </nav>
-    <div class="sidebar-account">
-      <a class="account-identity" href="{{ '/profile' if account.role == 'coach' else '/athletes/' ~ account.athlete_id }}" title="{{ account.name }}">
-        <span class="side-avatar" aria-hidden="true">{{ account.name[0]|upper }}</span>
-        <div class="account-copy"><strong>{{ account.name }}</strong><span>{{ 'Кабинет тренера' if account.role == 'coach' else 'Кабинет спортсмена' }}</span></div>
-      </a>
-      <a class="logout" href="/logout" data-logout>Выйти</a>
-    </div>
-  </aside>
+{% if account %}
+<aside class="sidebar" aria-label="Навигация кабинета">
+  <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a><p class="brand-description">Ваш помощник<br>в тренировках и прогрессе</p>
+  <button class="nav-toggle" type="button" data-nav-toggle aria-label="Открыть меню" aria-expanded="false" aria-controls="workspace-nav">{{ icon('menu') }}</button>
+  <nav class="side-nav" id="workspace-nav" aria-label="Разделы">
+  {% if account.role == 'coach' %}
+    <a href="/" {% if request.url.path == '/' and view == 'overview' %}aria-current="page"{% endif %}>{{ icon('home') }} Главная</a>
+    <a href="/?view=team" {% if view == 'team' or athlete %}aria-current="page"{% endif %}>{{ icon('users') }} Спортсмены</a>
+    <a href="/?view=schedule" {% if view == 'schedule' %}aria-current="page"{% endif %}>{{ icon('calendar') }} Расписание</a>
+    <a href="/?view=assistant" {% if view == 'assistant' %}aria-current="page"{% endif %}>{{ icon('spark') }} ИИ-помощник</a>
+    <a href="/profile" {% if request.url.path == '/profile' %}aria-current="page"{% endif %}>{{ icon('settings') }} Мой профиль</a>
   {% else %}
-  <header class="public-header">
-    <div class="frame">
-      <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AI<span class="brand-accent">Coach</span></span></a>
-    </div>
-  </header>
-  {% endif %}
-  <main class="frame {% block main_class %}{% endblock %}">
-    {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
-    {% block content %}{% endblock %}
-  </main>
-  {% if account %}
-  <dialog class="logout-dialog" id="logout-dialog" aria-labelledby="logout-heading">
-    <div class="logout-dialog-content"><span class="empty-symbol" aria-hidden="true">◫</span><h2 id="logout-heading">Выйти из аккаунта?</h2><p>{{ account.name }}</p><p class="help">Для возвращения понадобятся логин и пароль.</p><div class="actions"><button class="button secondary" type="button" data-cancel-logout autofocus>Остаться</button><form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="yes"><button class="button primary" type="submit">Да, выйти</button></form></div></div>
-  </dialog>
-  {% endif %}
-</body>
-</html>
+    <a href="/athletes/{{ account.athlete_id }}" {% if tab == 'overview' %}aria-current="page"{% endif %}>{{ icon('home') }} Мой кабинет</a>
+    <a href="/athletes/{{ account.athlete_id }}?tab=calendar" {% if tab == 'calendar' %}aria-current="page"{% endif %}>{{ icon('calendar') }} Календарь</a>
+    <a href="/athletes/{{ account.athlete_id }}?tab=plan" {% if tab == 'plan' %}aria-current="page"{% endif %}>{{ icon('dumbbell') }} Мой план</a>
+    <a href="/athletes/{{ account.athlete_id }}?tab=journal" {% if tab == 'journal' %}aria-current="page"{% endif %}>{{ icon('book') }} Журнал</a>
+  {% endif %}</nav>
+  <div class="sidebar-tip"><span>{{ icon('spark') }} AI Coach</span><strong>{{ 'Больше времени на команду' if account.role == 'coach' else 'Двигайтесь в своём ритме' }}</strong><p>{{ 'Журнал и методика — основа разбора. Решение по плану всегда за вами.' if account.role == 'coach' else 'План от тренера, ваши отчёты и самочувствие — в одном месте.' }}</p><div class="tip-wave" aria-hidden="true"></div></div>
+  <div class="sidebar-account"><a class="account-identity" href="{{ '/profile' if account.role == 'coach' else '/athletes/' ~ account.athlete_id }}"><span class="side-avatar">{{ account.name[0]|upper }}</span><div class="account-copy"><strong>{{ account.name }}</strong><span>{{ 'Тренер' if account.role == 'coach' else 'Спортсмен' }}</span></div></a><a class="logout" href="/logout" data-logout>{{ icon('exit') }} Выйти</a></div>
+</aside>
+{% else %}<header class="public-header"><div class="frame"><a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a><span class="public-tagline">Тренировки. Забота. Прогресс.</span></div></header>{% endif %}
+<main class="frame {% block main_class %}{% endblock %}">
+{% if account %}<header class="workspace-topbar"><div><span class="topbar-status"></span> {{ 'Рабочее пространство тренера' if account.role == 'coach' else 'Кабинет спортсмена' }}</div><div class="topbar-right"><span class="topbar-date">{{ workspace_date() }}</span><details class="profile-menu"><summary><span class="side-avatar">{{ account.name[0]|upper }}</span><span class="profile-menu-name">{{ account.name }}</span>{{ icon('chevron') }}</summary><div><a href="{{ '/profile' if account.role == 'coach' else '/athletes/' ~ account.athlete_id }}">{{ 'Мой профиль' if account.role == 'coach' else 'Мой кабинет' }}</a><a href="/logout" data-logout>Выйти из аккаунта</a></div></details></div></header>{% endif %}
+{% if notice %}<p class="notice" role="status">{{ icon('check') }} {{ notice }}</p>{% endif %}{% block content %}{% endblock %}</main>
+{% if account %}<dialog class="logout-dialog" id="logout-dialog" aria-labelledby="logout-heading"><div class="logout-dialog-content"><span class="empty-symbol">{{ icon('exit') }}</span><h2 id="logout-heading">Выйти из аккаунта?</h2><p>{{ account.name }}</p><p class="help">Для возвращения понадобятся логин и пароль.</p><div class="actions"><button class="button secondary" type="button" data-cancel-logout autofocus>Остаться</button><form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="yes"><button class="button primary" type="submit">Да, выйти</button></form></div></div></dialog><dialog class="logout-dialog" id="journal-navigation-dialog" aria-labelledby="journal-navigation-heading"><div class="logout-dialog-content"><span class="empty-symbol">{{ icon('book') }}</span><h2 id="journal-navigation-heading">Есть несохранённые изменения</h2><p class="help">При переходе на другую дату или тренировку введённые данные будут потеряны.</p><div class="actions"><button class="button secondary" type="button" data-keep-journal autofocus>Остаться</button><button class="button primary" type="button" data-leave-journal>Перейти</button></div></div></dialog>{% endif %}
+</body></html>
