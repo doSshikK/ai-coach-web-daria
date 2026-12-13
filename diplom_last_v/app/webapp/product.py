@@ -196,8 +196,8 @@ class AccountProfileForm(BaseModel):
 
 class PasswordChangeForm(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=10, max_length=128)
-    confirm_password: str = Field(min_length=10, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+    confirm_password: str = Field(min_length=8, max_length=128)
 
     @model_validator(mode="after")
     def matching_passwords(self):
@@ -214,7 +214,7 @@ class Credentials(BaseModel):
     login: Annotated[str, StringConstraints(
         strip_whitespace=True, to_lower=True, min_length=3, max_length=40, pattern=r"^[a-zA-Z0-9_.-]+$",
     )]
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class LoginForm(Credentials):
@@ -502,6 +502,8 @@ def account_settings(request: Request, account: Account):
 @app.get("/subscription")
 def subscription_page(request: Request, db: DB, account: Account):
     require(account)
+    if account["role"] != "coach":
+        return redirect("/account")
     subscription = db.execute("SELECT * FROM demo_subscriptions WHERE account_id=%s", (account["id"],)).fetchone()
     active = bool(subscription and subscription["active"] and subscription["expires_at"] > int(time.time()))
     until = datetime.fromtimestamp(subscription["expires_at"], store.timezone()).date().isoformat() if active else None

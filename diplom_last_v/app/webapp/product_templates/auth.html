@@ -32,8 +32,8 @@
       {% if mode == 'activate' %}<label>Код приглашения<input name="code" autocomplete="off" spellcheck="false" required minlength="12" maxlength="80"></label>{% endif %}
       <label>Логин<input name="login" value="{{ values.get('login', '') }}" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[a-zA-Z0-9_.\-]+" required minlength="3" maxlength="40" {% if mode == 'login' %}autofocus{% endif %}></label>
       {% if mode != 'login' %}<small>Латинские буквы, цифры, точка, дефис или подчёркивание.</small>{% endif %}
-      <label>Пароль<input type="password" name="password" autocomplete="{{ 'current-password' if mode == 'login' else 'new-password' }}" required minlength="10" maxlength="128"></label>
-      {% if mode != 'login' %}<small>Не менее 10 символов.</small>{% endif %}
+      <label>Пароль<input type="password" name="password" autocomplete="{{ 'current-password' if mode == 'login' else 'new-password' }}" required minlength="8" maxlength="128"></label>
+      {% if mode != 'login' %}<small>Не менее 8 символов.</small>{% endif %}
       <button class="button primary" type="submit">{{ {'register': 'Создать кабинет тренера', 'activate': 'Активировать и войти', 'login': 'Войти'}[mode] }}</button>
     </form>
 

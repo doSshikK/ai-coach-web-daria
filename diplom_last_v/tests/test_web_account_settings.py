@@ -1,4 +1,4 @@
-from fastapi.testclient import TestClient
+import re
 import pytest
 
 from app.webapp import product, product_store as store
@@ -11,7 +11,7 @@ def test_password_change_keeps_current_login_and_revokes_other_logins(signed_in,
     client = coach if role == 'coach' else athlete
     account_id = 1 if role == 'coach' else 2
     old_password = 'test-' + role + '-passphrase'
-    new_password = 'changed-' + role + '-passphrase'
+    new_password = 'Newpass8'
     login = role + '-test'
     with BrowserClient(product.app, base_url='http://localhost') as second:
         second.post('/login', data={'login':login, 'password':old_password, 'role':role})
@@ -35,7 +35,7 @@ def test_password_change_keeps_current_login_and_revokes_other_logins(signed_in,
 
 @pytest.mark.parametrize('current,new,confirm,status', [
     ('incorrect-current-passphrase','new-test-passphrase','new-test-passphrase',400),
-    ('test-coach-passphrase','too-short','too-short',422),
+    ('test-coach-passphrase','1234567','1234567',422),
     ('test-coach-passphrase','new-test-passphrase','different-new-passphrase',422),
     ('test-coach-passphrase','test-coach-passphrase','test-coach-passphrase',422),
     ('test-coach-passphrase',' '*12,' '*12,422),
@@ -92,8 +92,31 @@ def test_expired_demo_subscription_is_not_active(signed_in):
 
 def test_athlete_is_invited_without_own_subscription_and_cannot_activate_a_coach_tariff(signed_in):
     coach,athlete,_,_=signed_in
-    assert 'Отдельная подписка не нужна' in athlete.get('/subscription').text
+    page=athlete.get('/account')
+    assert 'Подписка и доступ' not in page.text
+    assert 'Мой доступ' not in page.text and 'Пароль и доступ' not in page.text
+    assert 'href="/subscription"' not in page.text
+    assert 'Не менее 8 символов.' in page.text
+    assert athlete.get('/subscription').url.path=='/account'
+    assert 'Подписка и доступ' in coach.get('/profile').text
     assert athlete.post('/subscription/demo',data={'action':'activate'}).status_code==403
     assert coach.post('/subscription/demo',data={'action':'activate','csrf':'invalid'}).status_code==403
     with store.connection() as db:
         assert db.execute('SELECT COUNT(*) AS n FROM demo_subscriptions').fetchone()['n']==0
+
+
+def test_registration_activation_and_login_accept_eight_character_passwords():
+    with BrowserClient(product.app,base_url='http://localhost') as coach, BrowserClient(product.app,base_url='http://localhost') as athlete:
+        registration={'name':'Тестовый Тренер','login':'eight-coach','password':'Coach888'}
+        assert coach.post('/register',data={**registration,'password':'1234567'}).status_code==422
+        assert coach.post('/register',data=registration).status_code==200
+        created=coach.post('/athletes',data={'name':'Тестовый Спортсмен','sport':'Бег','goal':'Пробежать 5 км'})
+        profile=created.url.path
+        invited=coach.post(profile+'/invite')
+        code=re.search(r'id="invite-code" readonly value="([^"]+)"',invited.text).group(1)
+        credentials={'name':'Тестовый Спортсмен','login':'eight-athlete','password':'Sport888','code':code}
+        assert athlete.post('/activate',data={**credentials,'password':'1234567'}).status_code==422
+        assert athlete.post('/activate',data=credentials).status_code==200
+        for client,login,password,role in ((coach,'eight-coach','Coach888','coach'),(athlete,'eight-athlete','Sport888','athlete')):
+            client.post('/logout',data={'confirm':'yes'})
+            assert client.post('/login',data={'login':login,'password':password,'role':role}).status_code==200
