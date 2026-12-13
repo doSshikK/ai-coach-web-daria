@@ -1,7 +1,9 @@
 {% extends "layout.html" %}
+{% from 'account_parts.html' import password_settings, subscription_status %}
 {% block title %}Профиль тренера · AI Coach{% endblock %}
 {% block content %}
 <a class="back-link" href="/">Вернуться в кабинет</a>
-<header class="page-heading"><p class="eyebrow">Кабинет тренера</p><h1>Мой профиль</h1><p>Ваши данные для работы с командой.</p></header>
-<section class="panel form-panel profile-form"><h2>Личные данные</h2><form method="post" action="/profile" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}"><label>ФИО тренера<input name="name" value="{{ account.name }}" autocomplete="name" maxlength="150" required pattern="\S+(\s+\S+)+" title="Фамилия и имя, отчество — при наличии"></label><p class="help">Фамилия и имя обязательны. Отчество — при наличии.</p><label>Логин<input value="{{ account.login }}" readonly></label><p class="help">Используется для входа в аккаунт.</p><button class="button primary" type="submit">Сохранить профиль</button></form></section>
+<header class="page-heading"><p class="eyebrow">Кабинет тренера</p><h1>Мой профиль</h1><p>Личные данные, пароль и доступ к сервису.</p></header>
+<div class="account-settings-grid"><section class="panel form-panel profile-form"><h2>Личные данные</h2><form method="post" action="/profile" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}"><label>ФИО тренера<input name="name" value="{{ account.name }}" autocomplete="name" maxlength="150" required pattern="\S+(\s+\S+)+" title="Фамилия и имя, отчество — при наличии"></label><p class="help">Фамилия и имя обязательны. Отчество — при наличии.</p><label>Логин<input value="{{ account.login }}" readonly></label><p class="help">Используется для входа в аккаунт.</p><button class="button primary" type="submit">Сохранить профиль</button></form></section>
+{{ password_settings(csrf,password_error) }}{{ subscription_status(account) }}</div>
 {% endblock %}

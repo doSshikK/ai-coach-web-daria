@@ -111,6 +111,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS journal_submission ON workout_logs(athlete_id,
     WHERE submission_key IS NOT NULL;
 DROP INDEX IF EXISTS unplanned_log;
 INSERT INTO web_schema_migrations (version) VALUES (2) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS demo_subscriptions (
+    account_id BIGINT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    active BOOLEAN NOT NULL DEFAULT false,
+    activated_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL CHECK (expires_at > activated_at)
+);
+INSERT INTO web_schema_migrations (version) VALUES (3) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS legacy_imports (
     source_hash TEXT PRIMARY KEY,
     counts JSONB NOT NULL,

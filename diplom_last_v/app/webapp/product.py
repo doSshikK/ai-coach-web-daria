@@ -42,6 +42,9 @@ NOTICES = {
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
     "account_profile": "Профиль сохранён.",
+    "password_changed": "Пароль изменён. Входы в этот аккаунт на других устройствах завершены.",
+    "demo_activated": "Демотариф Pro активирован. Оплата не производилась.",
+    "demo_canceled": "Демотариф сброшен. Денежные средства не списывались.",
     "plan": "План обновлён.",
     "removed": "Тренировка удалена из плана.",
     "journal": "Тренировка записана в журнал.",
@@ -111,8 +114,49 @@ def week_offset_for(value: str) -> int:
     return (date.fromisoformat(value) - (today - timedelta(days=today.weekday()))).days // 7
 
 
+def greeting_name(full_name: str) -> str:
+    """Use a recognizable given name; ambiguous full names get a neutral greeting."""
+    # Existing profiles contain both «Дарья Митцева» and «Митцева Дарья Сергеевна».
+    # Do not assume the second word is always a given name.
+    common_names = set("дарья мария анна алексей александр александра иван артём артем елена илья "
+                       "дмитрий андрей михаил сергей максим николай пётр петр павел роман "
+                       "екатерина ольга наталья наталия татьяна ирина марина полина алина "
+                       "анастасия юлия виктория елизавета софия софья вероника валерия "
+                       "кирилл денис никита владимир евгений евгения валентин валентина "
+                       "константин галина ксения вера надежда любовь светлана игорь юрий".split())
+    parts = full_name.split()
+    recognized = [part for part in parts if part.casefold() in common_names]
+    if len(recognized) == 1:
+        return recognized[0]
+    return ""
+
+
+def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: date) -> dict:
+    data = row["result"]
+    fresh = row["snapshot_hash"] == latest_hash
+    reason = title = message = ""
+    if row["review"] == "pending":
+        if not is_latest:
+            reason, title = "superseded", "Предыдущий разбор"
+            message = "Есть более новый разбор. Для решения откройте последний результат выше."
+        elif not fresh:
+            reason, title = "stale", "Разбор устарел"
+            created_day = datetime.fromtimestamp(row["created_at"], store.timezone()).date()
+            message = ("Наступил новый день: изменились периоды журнала и планирования. "
+                       "Обновите разбор по данным на сегодня." if created_day != today else
+                       "Журнал, план или настройки спортсмена изменились после этого разбора. "
+                       "Обновите разбор перед утверждением.")
+        elif data["status"] == "draft_ready" and data.get("method_check", {}).get("status") != "passed":
+            reason, title = "method", "Нужна проверка методики"
+            message = "Повторите разбор: этому черновику нужна дополнительная проверка методики перед утверждением."
+    return {**dict(row), "payload": data, "fresh": fresh, "is_latest": is_latest,
+            "can_approve": row["review"] == "pending" and data["status"] == "draft_ready" and not reason,
+            "blocked_reason": reason, "blocked_title": title, "blocked_message": message,
+            "refresh_mode": "plan" if data.get("kind") == "plan" else "analysis"}
+
+
 templates.env.filters.update(day=display_date, stamp=display_timestamp, week_offset=week_offset_for)
-templates.env.filters["given_name"] = lambda name: name.split()[1] if len(name.split()) > 1 else name
+templates.env.filters["given_name"] = greeting_name
 templates.env.globals["workspace_date"] = lambda: f"{WEEKDAYS[store.today().weekday()]}, {display_date(store.today().isoformat())}"
 
 
@@ -148,6 +192,22 @@ FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3,
 
 class AccountProfileForm(BaseModel):
     name: FullName
+
+
+class PasswordChangeForm(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+    confirm_password: str = Field(min_length=10, max_length=128)
+
+    @model_validator(mode="after")
+    def matching_passwords(self):
+        if self.new_password != self.confirm_password:
+            raise ValueError("Новый пароль и его подтверждение не совпадают.")
+        if self.new_password == self.current_password:
+            raise ValueError("Новый пароль должен отличаться от текущего.")
+        if self.new_password.isspace():
+            raise ValueError("Пароль не может состоять только из пробелов.")
+        return self
 
 
 class Credentials(BaseModel):
@@ -380,7 +440,9 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "session_minutes": "Минуты за занятие", "sessions_per_week": "Занятий в неделю",
               "ai_session_limit": "Лимит длительности для ИИ", "min_rest_days": "Дни отдыха",
               "rpe": "Усилие RPE", "fatigue": "Усталость", "sleep_quality": "Качество сна",
-              "notes": "Заметки", "pain": "Комментарий о боли", "code": "Код приглашения"}
+              "notes": "Заметки", "pain": "Комментарий о боли", "code": "Код приглашения",
+              "current_password": "Текущий пароль", "new_password": "Новый пароль",
+              "confirm_password": "Повтор нового пароля"}
     messages = []
     for error in exc.errors():
         if error["type"] == "value_error":
@@ -427,6 +489,56 @@ def home(request: Request, db: DB, account: Account,
 def coach_profile(request: Request, db: DB, account: Account):
     require(account, "coach")
     return render(request, "coach_profile.html", account=account)
+
+
+@app.get("/account")
+def account_settings(request: Request, account: Account):
+    require(account)
+    if account["role"] == "coach":
+        return redirect("/profile#password-settings")
+    return render(request, "account_settings.html", account=account)
+
+
+@app.get("/subscription")
+def subscription_page(request: Request, db: DB, account: Account):
+    require(account)
+    subscription = db.execute("SELECT * FROM demo_subscriptions WHERE account_id=%s", (account["id"],)).fetchone()
+    active = bool(subscription and subscription["active"] and subscription["expires_at"] > int(time.time()))
+    until = datetime.fromtimestamp(subscription["expires_at"], store.timezone()).date().isoformat() if active else None
+    return render(request, "subscription.html", account=account, demo_active=active, demo_until=until)
+
+
+@app.post("/subscription/demo")
+def change_demo_subscription(db: DB, account: Account, action: Annotated[Literal["activate", "cancel"], Form()]):
+    require(account, "coach")
+    now = int(time.time())
+    with store.write(db):
+        if action == "activate":
+            db.execute("""INSERT INTO demo_subscriptions (account_id,active,activated_at,expires_at)
+                          VALUES (%s,true,%s,%s) ON CONFLICT (account_id) DO UPDATE
+                          SET active=true,activated_at=excluded.activated_at,expires_at=excluded.expires_at
+                          WHERE NOT demo_subscriptions.active OR demo_subscriptions.expires_at<=%s""",
+                       (account["id"], now, now+30*24*60*60, now))
+        else:
+            db.execute("UPDATE demo_subscriptions SET active=false WHERE account_id=%s", (account["id"],))
+    return redirect("/subscription", "demo_activated" if action == "activate" else "demo_canceled")
+
+
+@app.post("/account/password")
+def change_password(request: Request, form: Annotated[PasswordChangeForm, Form()], db: DB, account: Account):
+    require(account)
+    with store.write(db):
+        stored = db.execute("SELECT password_hash FROM accounts WHERE id=%s FOR UPDATE", (account["id"],)).fetchone()
+        expected = stored["password_hash"]
+        actual = password_hash(form.current_password, bytes.fromhex(expected.split(":", 1)[0]))
+        if not hmac.compare_digest(actual, expected):
+            template = "coach_profile.html" if account["role"] == "coach" else "account_settings.html"
+            return render(request, template, 400, account=account, password_error="Текущий пароль указан неверно.")
+        db.execute("UPDATE accounts SET password_hash=%s WHERE id=%s", (password_hash(form.new_password), account["id"]))
+        db.execute("DELETE FROM access_sessions WHERE account_id=%s AND token_hash<>%s",
+                   (account["id"], digest(request.cookies.get(COOKIE, ""))))
+    path = "/profile" if account["role"] == "coach" else "/account"
+    return redirect(path + "#password-settings", "password_changed")
 
 
 @app.post("/profile")
@@ -665,7 +777,7 @@ def athlete_page(
     else:
         latest_hash = store.fingerprint(store.snapshot(db, athlete, today))
         context["analyses"] = [
-            {**dict(row), "payload": row["result"], "fresh": row["snapshot_hash"] == latest_hash, "is_latest": index == 0}
+            analysis_presentation(row, latest_hash, index == 0, today)
             for index, row in enumerate(db.execute(
                 """SELECT id, result, created_at, review, snapshot_hash FROM analyses
                    WHERE athlete_id = %s ORDER BY id DESC LIMIT 20""", (athlete_id,),
