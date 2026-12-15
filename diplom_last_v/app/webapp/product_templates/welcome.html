@@ -1,0 +1,63 @@
+{% extends 'layout.html' %}
+{% block title %}AI Coach · Тренировки, команда и ИИ-помощник{% endblock %}
+{% block main_class %}welcome-frame{% endblock %}
+{% block public_header %}
+<header class="public-header welcome-header">
+  <div class="frame">
+    <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a>
+    <nav class="welcome-auth" aria-label="Вход и регистрация"><a class="button secondary" href="/login">Войти</a><a class="button primary" href="/register">Регистрация</a></nav>
+    <nav class="welcome-nav" aria-label="О продукте"><a href="#features">Возможности</a><a href="#how-it-works">Как работает</a><a href="#for-whom">Для кого</a></nav>
+    {{ theme_toggle() }}
+  </div>
+</header>
+{% endblock %}
+{% block content %}
+<section class="welcome-hero" aria-labelledby="welcome-heading">
+  <div class="welcome-hero-visual" aria-hidden="true"><img src="/static/runner.jpg" alt="" decoding="async" fetchpriority="high"></div>
+  <div class="welcome-hero-copy">
+    <p class="welcome-eyebrow">{{ icon('activity') }} Для тренеров и спортсменов</p>
+    <h1 id="welcome-heading">Больше внимания <span>вашей команде.</span></h1>
+    <p class="welcome-lead">Планы тренировок, результаты и самочувствие — в одном пространстве. ИИ помогает разобрать неделю и подготовить следующие занятия, а решения остаются за тренером.</p>
+    <div class="welcome-hero-actions"><a class="button primary" href="/register">Начать как тренер {{ icon('arrow') }}</a><a class="button secondary" href="/activate">Я спортсмен</a></div>
+    <p class="welcome-invite-note">Спортсмены присоединяются по приглашению своего тренера.</p>
+  </div>
+</section>
+<div class="welcome-highlights" aria-label="Главное об AI Coach">
+  <span>{{ icon('calendar') }} План всегда под рукой</span><span>{{ icon('book') }} Вся история в журнале</span><span>{{ icon('check') }} Решения под контролем тренера</span>
+</div>
+
+<section class="welcome-section" id="features" aria-labelledby="features-heading">
+  <header class="welcome-section-heading"><p class="welcome-eyebrow">Всё для тренировочного процесса</p><h2 id="features-heading">Меньше переключений.<br>Больше ясности.</h2><p>От первого плана до разбора недели — у каждого участника есть своё место и понятный следующий шаг.</p></header>
+  <div class="welcome-features">
+    <article class="welcome-feature"><span class="action-icon blue">{{ icon('users') }}</span><h3>Команда в одном месте</h3><p>Добавляйте спортсменов, отправляйте приглашения и храните цели, опыт и ограничения в личных карточках.</p></article>
+    <article class="welcome-feature"><span class="action-icon green">{{ icon('calendar') }}</span><h3>Понятный план занятий</h3><p>Планируйте тренировки в календаре. Спортсмен видит содержание занятия, длительность и рекомендации тренера.</p></article>
+    <article class="welcome-feature"><span class="action-icon cyan">{{ icon('activity') }}</span><h3>Самочувствие и прогресс</h3><p>Собирайте отчёты о тренировках, усилии, усталости и качестве сна. История помогает видеть изменения со временем.</p></article>
+    <article class="welcome-feature"><span class="action-icon purple">{{ icon('spark') }}</span><h3>ИИ-помощник тренера</h3><p>Получайте разбор недели и черновик плана с учётом журнала и методики. Проверяйте источники и утверждайте изменения.</p></article>
+  </div>
+</section>
+
+<section class="welcome-section welcome-workflow" id="how-it-works" aria-labelledby="workflow-heading">
+  <header class="welcome-section-heading"><p class="welcome-eyebrow">Простой старт</p><h2 id="workflow-heading">От знакомства до следующей тренировки</h2></header>
+  <ol class="welcome-steps">
+    <li><span class="welcome-step-number">01</span><h3>Создайте пространство команды</h3><p>Тренер регистрируется, добавляет спортсменов и делится кодами приглашения.</p></li>
+    <li><span class="welcome-step-number">02</span><h3>Соберите тренировочную неделю</h3><p>В календаре появляется план, а спортсмены отмечают результаты и самочувствие.</p></li>
+    <li><span class="welcome-step-number">03</span><h3>Подготовьте следующий шаг</h3><p>ИИ помогает разобраться в данных и предлагает черновик. Тренер проверяет его и принимает решение.</p></li>
+  </ol>
+</section>
+
+<section class="welcome-section" id="for-whom" aria-labelledby="roles-heading">
+  <header class="welcome-section-heading"><p class="welcome-eyebrow">У каждого своя роль</p><h2 id="roles-heading">Одна команда. Два удобных кабинета.</h2></header>
+  <div class="welcome-roles">
+    <article class="welcome-role"><span class="welcome-role-label">{{ icon('users') }} Я тренер</span><h3>Держите фокус на спортсменах</h3><p>Планируйте занятия и принимайте решения, опираясь на историю тренировок и самочувствие команды.</p><ul><li>{{ icon('check') }} Карточки спортсменов и методики</li><li>{{ icon('check') }} Календарь, планы и журналы</li><li>{{ icon('check') }} ИИ-разбор и проверка черновиков</li></ul><div class="welcome-role-actions"><a class="button primary" href="/register">Создать кабинет тренера</a><a class="text-link" href="/login?role=coach">Уже есть аккаунт? Войти {{ icon('arrow') }}</a></div></article>
+    <article class="welcome-role welcome-role-athlete"><span class="welcome-role-label">{{ icon('activity') }} Я спортсмен</span><h3>Тренируйтесь в своём ритме</h3><p>Получайте план от тренера, записывайте результаты и делитесь тем, как прошла тренировка.</p><ul><li>{{ icon('check') }} Ваши занятия и календарь</li><li>{{ icon('check') }} Удобный журнал тренировок</li><li>{{ icon('check') }} Самочувствие и история прогресса</li></ul><div class="welcome-role-actions"><a class="button secondary" href="/activate">Ввести код приглашения</a><a class="text-link" href="/login?role=athlete">Войти как спортсмен {{ icon('arrow') }}</a></div></article>
+  </div>
+</section>
+
+<section class="welcome-section welcome-faq" aria-labelledby="faq-heading"><header class="welcome-section-heading"><p class="welcome-eyebrow">Перед началом</p><h2 id="faq-heading">Частые вопросы</h2></header>
+  <div><details><summary>Как спортсмену присоединиться к тренеру? {{ icon('plus') }}</summary><p>Получите код приглашения от тренера, нажмите «Я спортсмен» и создайте свой логин и пароль. После активации откроется личный кабинет с вашим планом.</p></details>
+  <details><summary>ИИ самостоятельно меняет тренировки? {{ icon('plus') }}</summary><p>ИИ готовит разбор и предлагает черновик. Тренер проверяет рекомендации и утверждает изменения, прежде чем они появятся в плане спортсмена.</p></details>
+  <details><summary>Что можно отмечать после занятия? {{ icon('plus') }}</summary><p>Выполнение тренировки, субъективное усилие RPE и заметки. В отдельном опросе — усталость, качество сна и комментарий о боли или дискомфорте.</p></details></div>
+</section>
+<section class="welcome-start" aria-labelledby="start-heading"><div><p class="welcome-eyebrow">Начните с вашей команды</p><h2 id="start-heading">Следующая тренировка начинается с ясного плана.</h2></div><a class="button primary" href="/register">Создать кабинет {{ icon('arrow') }}</a></section>
+{% endblock %}
+{% block footer %}<footer class="welcome-footer"><div class="frame"><a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a><p>Тренировки. Забота. Прогресс.</p><a class="text-link" href="/login">Войти в кабинет {{ icon('arrow') }}</a></div></footer>{% endblock %}

@@ -479,7 +479,7 @@ def home(request: Request, db: DB, account: Account,
          view: Literal["overview", "team", "schedule", "assistant"] = "overview",
          week: Annotated[int, Query(ge=-52, le=52)] = 0):
     if account is None:
-        return redirect("/login")
+        return render(request, "welcome.html", account=None, landing=True)
     if account["role"] == "athlete":
         return redirect(profile_url(account["athlete_id"]), request.query_params.get("notice") if
                         request.query_params.get("notice") in NOTICES else None)
@@ -489,6 +489,11 @@ def home(request: Request, db: DB, account: Account,
     return render(request, "team.html", account=account, today=today.isoformat(),
                   today_label=f"{WEEKDAYS[today.weekday()]}, {display_date(today.isoformat())}",
                   view=view, calendar=calendar, week_offset=week, weekdays=WEEKDAYS, **dashboard)
+
+
+@app.get("/welcome")
+def welcome_page(request: Request):
+    return render(request, "welcome.html", account=None, landing=True)
 
 
 def render_settings(request: Request, db: psycopg.Connection, account: dict, status: int = 200, **errors):
@@ -622,19 +627,19 @@ def login(request: Request, form: Annotated[LoginForm, Form()], db: DB):
 @app.get("/logout")
 def logout_confirmation(request: Request, account: Account):
     if account is None:
-        return redirect("/login")
+        return redirect("/")
     return render(request, "logout.html", account=account)
 
 
 @app.post("/logout")
 def logout(request: Request, db: DB, account: Account, confirm: Annotated[str, Form()] = ""):
     if account is None:
-        return redirect("/login")
+        return redirect("/")
     if confirm != "yes":
         return render(request, "logout.html", account=account)
     with store.write(db):
         db.execute("DELETE FROM access_sessions WHERE token_hash = %s", (digest(request.cookies.get(COOKIE, "")),))
-    response = redirect("/login")
+    response = redirect("/")
     response.delete_cookie(COOKIE)
     return response
 

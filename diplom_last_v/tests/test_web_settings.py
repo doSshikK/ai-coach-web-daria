@@ -43,14 +43,14 @@ def test_closing_sessions_preserves_current_session_and_other_accounts(signed_in
             password = db.execute('SELECT password_hash FROM accounts WHERE id=%s',(account_id,)).fetchone()['password_hash']
         assert client.get('/settings').context['other_sessions'] == 1
         assert client.post('/settings/sessions/close',data={'csrf':'invalid'}).status_code == 403
-        assert second.get('/').url.path != '/login'
+        assert second.get('/settings').url.path != '/login'
         page = client.post('/settings/sessions/close')
         assert page.url.path == '/settings' and page.context['other_sessions'] == 0
         assert 'Другие входы в аккаунт завершены.' in page.text
         assert token not in page.text and password not in page.text
         assert client.cookies.get(product.COOKIE) == token
-        assert second.get('/').url.path == '/login'
-        assert other.get('/').url.path != '/login'
+        assert second.get('/settings').url.path == '/login'
+        assert other.get('/settings').url.path != '/login'
         with store.connection() as db:
             assert db.execute('SELECT password_hash FROM accounts WHERE id=%s',(account_id,)).fetchone()['password_hash'] == password
 

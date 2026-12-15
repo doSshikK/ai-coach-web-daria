@@ -137,3 +137,6 @@ html[data-theme="dark"] .settings-section:target { border-color:#678bc9; }
 html[data-theme="dark"] .theme-option { border-color:var(--line); color:var(--ink); }
 html[data-theme="dark"] .theme-option:has(input:checked) { border-color:var(--primary); }
 html[data-theme="dark"] .theme-sample.sample-light { border-color:#b6c4d9; }
+
+html[data-theme="dark"] .landing-page { --welcome-surface:#1e2735; --welcome-soft:#273449; --welcome-muted:#c3cedf; --welcome-hero:#1b2534; --welcome-wash:#1b2534ed; }
+html[data-theme="dark"] .welcome-role li .icon { color:#83deb2; }

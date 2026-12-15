@@ -43,7 +43,7 @@ def signed_in(tmp_path, monkeypatch):
         BrowserClient(product.app, base_url="http://localhost") as coach,
         BrowserClient(product.app, base_url="http://localhost") as athlete,
     ):
-        assert coach.get("/").url.path == "/login"
+        assert "Больше внимания" in coach.get("/").text
         setup = coach.post("/register", data={
             "name": "Тестовый тренер", "login": "coach-test", "password": "test-coach-passphrase",
         })
@@ -136,7 +136,7 @@ def test_access_boundaries_and_safety_handoff(signed_in, monkeypatch):
     model.assert_not_awaited()
     assert coach.post("/logout", data={"csrf": "invalid"}).status_code == 403
     assert "Спортсмены" in coach.get("/").text
-    assert coach.post("/logout", data={"confirm": "yes"}).url.path == "/login"
+    assert coach.post("/logout", data={"confirm": "yes"}).url.path == "/"
     assert coach.get(profile, follow_redirects=False).status_code == 303
     login = coach.post("/login", data={"login": "coach-test", "password": "test-coach-passphrase"})
     assert "Тестовый спортсмен" in login.text
@@ -361,7 +361,7 @@ def test_exit_requires_confirmation_and_cancel_keeps_session(signed_in):
         assert unconfirmed.status_code==200 and 'Да, выйти' in unconfirmed.text
         assert client.cookies.get(product.COOKIE)==token
         assert client.get(profile).status_code==200
-        assert client.post('/logout',data={'confirm':'yes'}).url.path=='/login'
+        assert client.post('/logout',data={'confirm':'yes'}).url.path=='/'
         assert not client.cookies.get(product.COOKIE)
 
 

@@ -22,9 +22,9 @@ def test_password_change_keeps_current_login_and_revokes_other_logins(signed_in,
         changed=client.post('/account/password',data={'current_password':old_password,'new_password':new_password,'confirm_password':new_password})
         assert changed.status_code == 200 and 'Пароль изменён' in changed.text
         assert old_password not in changed.text and new_password not in changed.text
-        assert client.get('/').url.path != '/login'
-        assert second.get('/').url.path == '/login'
-        assert (athlete if role == 'coach' else coach).get('/').url.path != '/login'
+        assert client.get('/settings').url.path != '/login'
+        assert second.get('/settings').url.path == '/login'
+        assert (athlete if role == 'coach' else coach).get('/settings').url.path != '/login'
         assert second.post('/login',data={'login':login,'password':old_password,'role':role}).status_code == 401
         assert second.post('/login',data={'login':login,'password':new_password,'role':role}).status_code == 200
         with store.connection() as db:
