@@ -61,35 +61,6 @@ def test_password_change_requires_csrf_and_an_authenticated_account(signed_in):
         assert visitor.post('/account/password',data=values).url.path=='/login'
 
 
-def test_demo_subscription_is_persistent_separate_and_reversible(signed_in):
-    coach,_,_,_=signed_in
-    assert 'Бесплатный доступ' in coach.get('/subscription').text
-    page=coach.post('/subscription/demo',data={'action':'activate'})
-    assert page.status_code==200 and 'AI Coach Pro · демо' in page.text
-    assert 'Деньги не списываются' in page.text
-    with store.connection() as db:
-        before=db.execute('SELECT * FROM demo_subscriptions WHERE account_id=1').fetchone()
-    coach.post('/subscription/demo',data={'action':'activate'})
-    with store.connection() as db:
-        assert db.execute('SELECT * FROM demo_subscriptions WHERE account_id=1').fetchone()==before
-    with BrowserClient(product.app,base_url='http://localhost') as other:
-        other.post('/register',data={'name':'Другой Тренер','login':'demo-private','password':'demo-private-passphrase'})
-        assert 'Бесплатный доступ' in other.get('/subscription').text
-        assert not other.get('/subscription').context['demo_active']
-    assert coach.get('/subscription').context['demo_active']
-    canceled=coach.post('/subscription/demo',data={'action':'cancel'})
-    assert canceled.status_code==200 and 'Бесплатный доступ' in canceled.text
-    assert not coach.get('/subscription').context['demo_active']
-
-
-def test_expired_demo_subscription_is_not_active(signed_in):
-    coach,_,_,_=signed_in
-    coach.post('/subscription/demo',data={'action':'activate'})
-    with store.connection() as db,store.write(db):
-        db.execute('UPDATE demo_subscriptions SET activated_at=activated_at-40*86400,expires_at=expires_at-40*86400 WHERE account_id=1')
-    assert not coach.get('/subscription').context['demo_active']
-
-
 def test_athlete_is_invited_without_own_subscription_and_cannot_activate_a_coach_tariff(signed_in):
     coach,athlete,_,_=signed_in
     page=athlete.get('/account')

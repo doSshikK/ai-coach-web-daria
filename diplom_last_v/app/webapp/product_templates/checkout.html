@@ -1,0 +1,6 @@
+{% extends 'layout.html' %}
+{% from 'checkout_parts.html' import checkout %}
+{% block title %}Оформление подписки · AI Coach{% endblock %}
+{% block content %}
+<a class="back-link" href="/subscription">← К тарифам</a><section class="panel checkout-page">{{ checkout(pro_plan,account) }}</section>
+{% endblock %}

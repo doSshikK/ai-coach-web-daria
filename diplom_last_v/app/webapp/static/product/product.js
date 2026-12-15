@@ -183,3 +183,35 @@ if (logoutDialog && typeof logoutDialog.showModal === "function") {
   });
   logoutDialog.addEventListener("close", () => logoutTrigger?.focus());
 }
+
+const checkoutDialog = document.getElementById("checkout-dialog");
+if (checkoutDialog && typeof checkoutDialog.showModal === "function") {
+  let checkoutTrigger;
+  for (const link of document.querySelectorAll("[data-open-checkout]")) {
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      checkoutTrigger = link;
+      if (!checkoutDialog.open) checkoutDialog.showModal();
+    });
+  }
+  for (const control of checkoutDialog.querySelectorAll("[data-close-checkout]")) {
+    control.addEventListener("click", event => {
+      event.preventDefault();
+      checkoutDialog.close();
+    });
+  }
+  checkoutDialog.addEventListener("click", event => {
+    if (event.target === checkoutDialog) checkoutDialog.close();
+  });
+  checkoutDialog.addEventListener("close", () => checkoutTrigger?.focus());
+}
+for (const method of document.querySelectorAll("[data-payment-method]")) {
+  method.addEventListener("change", () => {
+    const sheet = method.closest(".checkout-sheet");
+    const card = method.value === "card";
+    sheet.querySelector("[data-payment-title]").textContent = card ? "Оплата банковской картой" : "Оплата через СБП";
+    sheet.querySelector("[data-payment-description]").textContent = card
+      ? "На следующем шаге откроется платёжная страница банка."
+      : "На следующем шаге можно будет выбрать банк для оплаты.";
+  });
+}

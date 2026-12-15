@@ -3,5 +3,5 @@
 {% endmacro %}
 
 {% macro subscription_status(account) %}{% if account.role == 'coach' %}
-<section class="panel form-panel subscription-status" id="subscription" aria-labelledby="subscription-heading"><div class="section-head"><div><h2 id="subscription-heading">Подписка и доступ</h2><p class="help">Тариф и срок действия</p></div><span class="badge neutral">Демонстрация</span></div><p>Посмотрите тарифы и попробуйте демоподписку без списания денег.</p><a class="button secondary" href="/subscription">Открыть тарифы</a></section>{% endif %}
+<section class="panel form-panel subscription-status" id="subscription" aria-labelledby="subscription-heading"><div class="section-head"><div><h2 id="subscription-heading">Подписка и доступ</h2><p class="help">Тариф и срок действия</p></div></div><p>Выберите тариф и управляйте подпиской на AI Coach.</p><a class="button secondary" href="/subscription">Открыть тарифы</a></section>{% endif %}
 {% endmacro %}

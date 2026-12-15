@@ -37,14 +37,13 @@ MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
           "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
 TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+PRO_PLAN = {"code": "pro", "name": "AI Coach Pro", "price": 990, "period_days": 30}
 NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
     "account_profile": "Профиль сохранён.",
     "password_changed": "Пароль изменён. Входы в этот аккаунт на других устройствах завершены.",
-    "demo_activated": "Демотариф Pro активирован. Оплата не производилась.",
-    "demo_canceled": "Демотариф сброшен. Денежные средства не списывались.",
     "plan": "План обновлён.",
     "removed": "Тренировка удалена из плана.",
     "journal": "Тренировка записана в журнал.",
@@ -500,30 +499,26 @@ def account_settings(request: Request, account: Account):
 
 
 @app.get("/subscription")
-def subscription_page(request: Request, db: DB, account: Account):
+def subscription_page(request: Request, account: Account):
     require(account)
     if account["role"] != "coach":
         return redirect("/account")
-    subscription = db.execute("SELECT * FROM demo_subscriptions WHERE account_id=%s", (account["id"],)).fetchone()
-    active = bool(subscription and subscription["active"] and subscription["expires_at"] > int(time.time()))
-    until = datetime.fromtimestamp(subscription["expires_at"], store.timezone()).date().isoformat() if active else None
-    return render(request, "subscription.html", account=account, demo_active=active, demo_until=until)
+    return render(request, "subscription.html", account=account, pro_plan=PRO_PLAN)
+
+
+@app.get("/subscription/checkout")
+def subscription_checkout(request: Request, account: Account, plan: Literal["pro"] = "pro"):
+    require(account)
+    if account["role"] != "coach":
+        return redirect("/account")
+    # A quote is read-only. No subscription is granted without a confirmed payment.
+    return render(request, "checkout.html", account=account, pro_plan=PRO_PLAN)
 
 
 @app.post("/subscription/demo")
-def change_demo_subscription(db: DB, account: Account, action: Annotated[Literal["activate", "cancel"], Form()]):
+def change_demo_subscription(account: Account):
     require(account, "coach")
-    now = int(time.time())
-    with store.write(db):
-        if action == "activate":
-            db.execute("""INSERT INTO demo_subscriptions (account_id,active,activated_at,expires_at)
-                          VALUES (%s,true,%s,%s) ON CONFLICT (account_id) DO UPDATE
-                          SET active=true,activated_at=excluded.activated_at,expires_at=excluded.expires_at
-                          WHERE NOT demo_subscriptions.active OR demo_subscriptions.expires_at<=%s""",
-                       (account["id"], now, now+30*24*60*60, now))
-        else:
-            db.execute("UPDATE demo_subscriptions SET active=false WHERE account_id=%s", (account["id"],))
-    return redirect("/subscription", "demo_activated" if action == "activate" else "demo_canceled")
+    raise HTTPException(410, "Выберите тариф в разделе «Подписка» и откройте оформление заказа.")
 
 
 @app.post("/account/password")
