@@ -26,7 +26,7 @@ def test_login_assets_use_current_content_versions(tmp_path, monkeypatch):
     with TestClient(product.app, base_url="http://localhost") as client:
         page = client.get("/login")
         assert page.headers["cache-control"] == "no-store"
-        for filename in ("product.css", "product.js"):
+        for filename in ("product.css", "product.js", "theme.css", "theme.js"):
             resource = re.search(rf'/static/{re.escape(filename)}\?v=([a-f0-9]+)', page.text)
             assert resource is not None
             response = client.get(resource.group(0), headers={"If-None-Match": '"old-version"'})

@@ -94,7 +94,7 @@ templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
-    for filename in ("product.css", "product.js")
+    for filename in ("product.css", "product.js", "theme.css", "theme.js")
 }
 
 
