@@ -1,7 +1,0 @@
-{% extends 'layout.html' %}
-{% from 'account_parts.html' import password_settings %}
-{% block title %}Настройки аккаунта · AI Coach{% endblock %}
-{% block content %}
-<a class="back-link" href="/">Вернуться в кабинет</a><header class="page-heading"><p class="eyebrow">Ваш аккаунт</p><h1>Настройки аккаунта</h1><p>Личные данные и пароль для входа.</p></header>
-<div class="account-settings-grid"><section class="panel form-panel"><h2>Личные данные</h2><dl class="account-details"><dt>ФИО</dt><dd>{{ account.name }}</dd><dt>Логин</dt><dd>{{ account.login }}</dd><dt>Роль</dt><dd>Спортсмен</dd></dl><p class="help">ФИО в карточке спортсмена может изменить ваш тренер.</p></section>{{ password_settings(csrf,password_error) }}</div>
-{% endblock %}

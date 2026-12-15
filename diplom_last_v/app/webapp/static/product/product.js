@@ -215,3 +215,16 @@ for (const method of document.querySelectorAll("[data-payment-method]")) {
       : "На следующем шаге можно будет выбрать банк для оплаты.";
   });
 }
+
+const settingsNavigation = document.querySelector('.settings-nav');
+if (settingsNavigation) {
+  function updateSettingsNavigation() {
+    const section = location.hash === '#sessions-settings' ? '#password-settings' : (location.hash || '#profile-settings');
+    for (const link of settingsNavigation.querySelectorAll('a')) {
+      if (link.hash === section) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+  }
+  updateSettingsNavigation();
+  window.addEventListener('hashchange', updateSettingsNavigation);
+}

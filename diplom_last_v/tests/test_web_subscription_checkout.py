@@ -56,7 +56,7 @@ def test_legacy_activation_is_not_presented_as_a_successful_payment(signed_in):
 
 def test_checkout_is_coach_only_and_requires_login(signed_in):
     _,athlete,_,_=signed_in
-    assert athlete.get('/subscription/checkout?plan=pro').url.path=='/account'
+    assert athlete.get('/subscription/checkout?plan=pro').url.path=='/settings'
     with BrowserClient(product.app,base_url='http://localhost') as visitor:
         assert visitor.get('/subscription').url.path=='/login'
         assert visitor.get('/subscription/checkout?plan=pro').url.path=='/login'

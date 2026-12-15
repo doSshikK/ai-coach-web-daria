@@ -127,3 +127,8 @@ html[data-theme="dark"] .checkout-pay:disabled { color:#b2c5e7; background:#2b3f
   .public-header-actions { gap:10px; }
   html[data-theme="dark"] .coach-hero::after { background:linear-gradient(90deg,#101929f2 0%,#101929cf 60%,#10192955 100%); }
 }
+
+html[data-theme="dark"] .settings-section:target { border-color:#678bc9; }
+html[data-theme="dark"] .theme-option { border-color:var(--line); color:var(--ink); }
+html[data-theme="dark"] .theme-option:has(input:checked) { border-color:var(--primary); }
+html[data-theme="dark"] .theme-sample.sample-light { border-color:#b6c4d9; }

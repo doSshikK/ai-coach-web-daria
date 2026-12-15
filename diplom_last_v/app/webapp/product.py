@@ -44,6 +44,7 @@ NOTICES = {
     "profile": "Карточка сохранена.",
     "account_profile": "Профиль сохранён.",
     "password_changed": "Пароль изменён. Входы в этот аккаунт на других устройствах завершены.",
+    "sessions_closed": "Другие входы в аккаунт завершены. На этом устройстве вы остались в системе.",
     "plan": "План обновлён.",
     "removed": "Тренировка удалена из плана.",
     "journal": "Тренировка записана в журнал.",
@@ -456,6 +457,12 @@ async def invalid_form(request: Request, exc: RequestValidationError):
                 rule = f"{text} {context[key]}"
         messages.append(f"{labels.get(field, 'Поле формы')}: {rule or 'проверьте допустимое значение'}.")
     message = " ".join(dict.fromkeys(messages))
+    if request.url.path in ("/profile", "/account/password"):
+        with store.connection() as db:
+            account = current_account(request, db)
+            if account and (request.url.path != "/profile" or account["role"] == "coach"):
+                error_key = "profile_error" if request.url.path == "/profile" else "password_error"
+                return render_settings(request, db, account, 422, **{error_key: message})
     return render(request, "error.html", 422, message=message)
 
 
@@ -484,18 +491,39 @@ def home(request: Request, db: DB, account: Account,
                   view=view, calendar=calendar, week_offset=week, weekdays=WEEKDAYS, **dashboard)
 
 
+def render_settings(request: Request, db: psycopg.Connection, account: dict, status: int = 200, **errors):
+    other_sessions = db.execute(
+        "SELECT COUNT(*) AS n FROM access_sessions WHERE account_id=%s AND token_hash<>%s AND expires>%s",
+        (account["id"], digest(request.cookies.get(COOKIE, "")), int(time.time())),
+    ).fetchone()["n"]
+    return render(request, "settings.html", status, account=account, other_sessions=other_sessions, **errors)
+
+
+@app.get("/settings")
+def settings_page(request: Request, db: DB, account: Account):
+    require(account)
+    return render_settings(request, db, account)
+
+
 @app.get("/profile")
-def coach_profile(request: Request, db: DB, account: Account):
+def coach_profile(account: Account):
     require(account, "coach")
-    return render(request, "coach_profile.html", account=account)
+    return redirect("/settings")
 
 
 @app.get("/account")
-def account_settings(request: Request, account: Account):
+def account_settings(account: Account):
     require(account)
-    if account["role"] == "coach":
-        return redirect("/profile#password-settings")
-    return render(request, "account_settings.html", account=account)
+    return redirect("/settings")
+
+
+@app.post("/settings/sessions/close")
+def close_other_sessions(request: Request, db: DB, account: Account):
+    require(account)
+    with store.write(db):
+        db.execute("DELETE FROM access_sessions WHERE account_id=%s AND token_hash<>%s",
+                   (account["id"], digest(request.cookies.get(COOKIE, ""))))
+    return redirect("/settings#sessions-settings", "sessions_closed")
 
 
 @app.get("/subscription")
@@ -529,13 +557,11 @@ def change_password(request: Request, form: Annotated[PasswordChangeForm, Form()
         expected = stored["password_hash"]
         actual = password_hash(form.current_password, bytes.fromhex(expected.split(":", 1)[0]))
         if not hmac.compare_digest(actual, expected):
-            template = "coach_profile.html" if account["role"] == "coach" else "account_settings.html"
-            return render(request, template, 400, account=account, password_error="Текущий пароль указан неверно.")
+            return render_settings(request, db, account, 400, password_error="Текущий пароль указан неверно.")
         db.execute("UPDATE accounts SET password_hash=%s WHERE id=%s", (password_hash(form.new_password), account["id"]))
         db.execute("DELETE FROM access_sessions WHERE account_id=%s AND token_hash<>%s",
                    (account["id"], digest(request.cookies.get(COOKIE, ""))))
-    path = "/profile" if account["role"] == "coach" else "/account"
-    return redirect(path + "#password-settings", "password_changed")
+    return redirect("/settings#password-settings", "password_changed")
 
 
 @app.post("/profile")
@@ -543,7 +569,7 @@ def save_coach_profile(form: Annotated[AccountProfileForm, Form()], db: DB, acco
     require(account, "coach")
     with store.write(db):
         db.execute("UPDATE accounts SET name = %s WHERE id = %s", (form.name, account["id"]))
-    return redirect("/profile", "account_profile")
+    return redirect("/settings#profile-settings", "account_profile")
 
 
 @app.get("/setup")
@@ -789,6 +815,39 @@ def csv_text(value: str) -> str:
     if value.lstrip().startswith(markers) or value.startswith(("\t", "\r", "\n")):
         return "'" + value
     return value
+
+
+@app.get("/settings/journal.csv")
+def export_settings_journal(db: DB, account: Account):
+    require(account)
+    end = store.today()
+    start = end - timedelta(days=29)
+    # Scope is chosen by the authenticated role, never by a submitted account/athlete id.
+    scope = "a.coach_account_id = %s" if account["role"] == "coach" else "a.id = %s"
+    owner = account["id"] if account["role"] == "coach" else account["athlete_id"]
+    records = []
+    for row in db.execute(
+        f"""SELECT a.name, a.sport, l.date, l.title, l.status, l.rpe, l.notes
+            FROM workout_logs l JOIN athletes a ON a.id=l.athlete_id
+            WHERE {scope} AND l.date BETWEEN %s AND %s ORDER BY l.date DESC, l.id DESC""",
+        (owner, start, end),
+    ):
+        records.append((row["date"], csv_text(row["name"]), csv_text(row["sport"]), "Тренировка",
+                        csv_text(row["title"]), row["status"], row["rpe"], "", "", csv_text(row["notes"]), ""))
+    for row in db.execute(
+        f"""SELECT a.name, a.sport, c.date, c.fatigue, c.sleep_quality, c.pain
+            FROM checkins c JOIN athletes a ON a.id=c.athlete_id
+            WHERE {scope} AND c.date BETWEEN %s AND %s ORDER BY c.date DESC, a.id""",
+        (owner, start, end),
+    ):
+        records.append((row["date"], csv_text(row["name"]), csv_text(row["sport"]), "Самочувствие",
+                        "", "", "", row["fatigue"], row["sleep_quality"], "", csv_text(row["pain"])))
+    content = io.StringIO(newline="")
+    writer = csv.writer(content, delimiter=";")
+    writer.writerow(("Дата", "Спортсмен", "Вид спорта", "Тип", "Название", "Выполнение", "RPE", "Усталость", "Качество сна", "Заметки", "Боль"))
+    writer.writerows(sorted(records, key=lambda row: row[0], reverse=True))
+    return Response(content.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="ai-coach-journal-30-days.csv"'})
 
 
 @app.get("/athletes/{athlete_id}/journal.csv")

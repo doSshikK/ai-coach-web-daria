@@ -68,7 +68,7 @@ def test_athlete_is_invited_without_own_subscription_and_cannot_activate_a_coach
     assert 'Мой доступ' not in page.text and 'Пароль и доступ' not in page.text
     assert 'href="/subscription"' not in page.text
     assert 'Не менее 8 символов.' in page.text
-    assert athlete.get('/subscription').url.path=='/account'
+    assert athlete.get('/subscription').url.path=='/settings'
     assert 'Подписка и доступ' in coach.get('/profile').text
     assert athlete.post('/subscription/demo',data={'action':'activate'}).status_code==403
     assert coach.post('/subscription/demo',data={'action':'activate','csrf':'invalid'}).status_code==403

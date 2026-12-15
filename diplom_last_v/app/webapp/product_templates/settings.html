@@ -1,0 +1,58 @@
+{% extends 'layout.html' %}
+{% from 'account_parts.html' import password_settings %}
+{% block title %}Настройки · AI Coach{% endblock %}
+{% block content %}
+<header class="page-heading"><p class="eyebrow">Ваше пространство</p><h1>Настройки</h1><p>Аккаунт, оформление и безопасность — в одном месте.</p></header>
+<div class="settings-layout">
+  <nav class="settings-nav" aria-label="Разделы настроек">
+    <a href="#profile-settings">{{ icon('users') }} Профиль</a>
+    <a href="#appearance-settings">{{ icon('sun') }} Внешний вид</a>
+    <a href="#password-settings">{{ icon('lock') }} Безопасность</a>
+    <a href="#data-settings">{{ icon('book') }} Мои данные</a>
+    {% if account.role == 'coach' %}<a href="#subscription">{{ icon('card') }} Подписка</a>{% endif %}
+  </nav>
+  <div class="settings-content">
+    <section class="panel form-panel settings-section" id="profile-settings" aria-labelledby="profile-heading">
+      <div class="settings-heading"><span class="action-icon blue">{{ icon('users') }}</span><div><h2 id="profile-heading">Личные данные</h2><p class="help">{{ 'Данные вашего аккаунта тренера.' if account.role == 'coach' else 'Данные вашего аккаунта спортсмена.' }}</p></div></div>
+      {% if profile_error %}<p class="account-error" role="alert">{{ profile_error }}</p>{% endif %}
+      {% if account.role == 'coach' %}
+      <form method="post" action="/profile" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>ФИО тренера<input name="name" value="{{ account.name }}" autocomplete="name" maxlength="150" required pattern="\S+(\s+\S+)+" title="Фамилия и имя, отчество — при наличии"></label><p class="help">Фамилия и имя обязательны. Отчество — при наличии.</p>
+        <div class="field-pair"><label>Логин<input value="{{ account.login }}" readonly></label><label>Роль<input value="Тренер" readonly></label></div>
+        <p class="help">Логин используется для входа в аккаунт.</p><button class="button primary" type="submit">Сохранить профиль</button>
+      </form>
+      {% else %}
+      <dl class="account-details"><dt>ФИО</dt><dd>{{ account.name }}</dd><dt>Логин</dt><dd>{{ account.login }}</dd><dt>Роль</dt><dd>Спортсмен</dd></dl><p class="help">ФИО в карточке спортсмена может изменить ваш тренер.</p>
+      {% endif %}
+    </section>
+    <section class="panel settings-section" id="appearance-settings" aria-labelledby="appearance-heading">
+      <div class="settings-heading"><span class="action-icon purple">{{ icon('sun') }}</span><div><h2 id="appearance-heading">Внешний вид</h2><p class="help">Выберите удобное оформление приложения.</p></div></div>
+      <fieldset class="theme-options" data-theme-settings hidden><legend class="visually-hidden">Тема оформления</legend>
+        <label class="theme-option"><input type="radio" name="appearance_theme" value="light" data-theme-option><span class="theme-sample sample-light" aria-hidden="true"><i></i><b></b><em></em></span><span>{{ icon('sun') }} Светлая</span></label>
+        <label class="theme-option"><input type="radio" name="appearance_theme" value="dark" data-theme-option><span class="theme-sample sample-dark" aria-hidden="true"><i></i><b></b><em></em></span><span>{{ icon('moon') }} Тёмная</span></label>
+        <label class="theme-option"><input type="radio" name="appearance_theme" value="system" data-theme-option><span class="theme-sample sample-system" aria-hidden="true"><i></i><b></b><em></em></span><span>{{ icon('settings') }} Как на устройстве</span></label>
+      </fieldset>
+      <p class="help theme-setting-status" data-theme-status role="status">Выбор сохраняется в этом браузере.</p><noscript><p class="help">Для изменения темы включите JavaScript в браузере.</p></noscript>
+    </section>
+    {{ password_settings(csrf,password_error) }}
+    <section class="panel settings-section" id="sessions-settings" aria-labelledby="sessions-heading">
+      <div class="settings-heading"><span class="action-icon cyan">{{ icon('phone') }}</span><div><h2 id="sessions-heading">Входы в аккаунт</h2><p class="help">Управляйте доступом с других браузеров и устройств.</p></div></div>
+      <div class="settings-row"><div><strong>Текущий вход</strong><p class="help">Этот браузер · активен сейчас</p></div><span class="badge positive">Это устройство</span></div>
+      <div class="settings-row"><div><strong>Другие активные входы: {{ other_sessions }}</strong><p class="help">{{ 'После завершения для входа потребуется логин и пароль.' if other_sessions else 'Сейчас других активных входов нет.' }}</p></div></div>
+      <form method="post" action="/settings/sessions/close" class="settings-actions"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button secondary" type="submit" {% if not other_sessions %}disabled{% endif %}>Завершить другие входы</button><p class="help">На этом устройстве вы останетесь в системе.</p></form>
+    </section>
+    <section class="panel settings-section" id="data-settings" aria-labelledby="data-heading">
+      <div class="settings-heading"><span class="action-icon green">{{ icon('book') }}</span><div><h2 id="data-heading">Мои данные</h2><p class="help">Сохраните копию журналов и оценок самочувствия.</p></div></div>
+      <div class="settings-row"><div><strong>{{ 'Журналы вашей команды' if account.role == 'coach' else 'Мой журнал тренировок' }}</strong><p class="help">За последние 30 дней · CSV для Excel и других таблиц.</p></div></div>
+      <a class="button secondary" href="/settings/journal.csv" download>{{ icon('download') }} Скачать {{ 'журналы' if account.role == 'coach' else 'журнал' }}</a>
+    </section>
+    {% if account.role == 'coach' %}
+    <section class="panel settings-section subscription-status" id="subscription" aria-labelledby="subscription-heading">
+      <div class="settings-heading"><span class="action-icon blue">{{ icon('card') }}</span><div><h2 id="subscription-heading">Подписка и доступ</h2><p class="help">Тариф и история оплат.</p></div></div>
+      <div class="settings-row"><div><strong>Базовый</strong><p class="help">0 ₽ · без ограничения срока</p></div><span class="badge positive">Текущий тариф</span></div>
+      <div class="settings-actions"><a class="button secondary" href="/subscription">Открыть тарифы</a><a class="text-link" href="/subscription#billing-history">История оплат {{ icon('arrow') }}</a></div>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
