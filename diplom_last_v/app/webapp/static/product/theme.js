@@ -18,7 +18,7 @@
     const dark = preference === "dark" || (preference === "system" && deviceTheme.matches);
     root.dataset.theme = dark ? "dark" : "light";
     root.dataset.themePreference = preference;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0d1422" : "#f6f8fe");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#10141c" : "#f6f8fe");
     for (const button of document.querySelectorAll("[data-theme-toggle]")) {
       button.setAttribute("aria-label", "Включить " + (dark ? "светлую" : "тёмную") + " тему");
       button.title = button.getAttribute("aria-label");
