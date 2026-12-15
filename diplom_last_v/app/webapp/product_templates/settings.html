@@ -18,7 +18,7 @@
       {% if account.role == 'coach' %}
       <form method="post" action="/profile" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}">
         <label>ФИО тренера<input name="name" value="{{ account.name }}" autocomplete="name" maxlength="150" required pattern="\S+(\s+\S+)+" title="Фамилия и имя, отчество — при наличии"></label><p class="help">Фамилия и имя обязательны. Отчество — при наличии.</p>
-        <div class="field-pair"><label>Логин<input value="{{ account.login }}" readonly></label><label>Роль<input value="Тренер" readonly></label></div>
+        <div class="field-pair"><label>Логин<input value="{{ account.login }}" readonly></label><dl class="settings-role"><dt>Роль</dt><dd>Тренер</dd></dl></div>
         <p class="help">Логин используется для входа в аккаунт.</p><button class="button primary" type="submit">Сохранить профиль</button>
       </form>
       {% else %}

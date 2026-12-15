@@ -870,6 +870,9 @@ body:has(.checkout-dialog[open]) { overflow:hidden; }
 .settings-heading h2 { font-size:1.04rem; }
 .settings-heading .help { margin-top:5px; }
 .settings-section .stack { margin-top:18px; }
+.settings-role { display:grid; align-content:start; gap:5px; margin:0; }
+.settings-role dt { font-size:.8rem; color:var(--muted); font-weight:550; }
+.settings-role dd { cursor:default; display:flex; align-items:center; min-height:41px; margin:0; font-size:.88rem; font-weight:550; color:var(--ink); }
 .settings-section .stack>.button { margin-top:3px; }
 .settings-section>h2 { margin-bottom:12px; }
 .settings-section>.help { line-height:1.6; }
