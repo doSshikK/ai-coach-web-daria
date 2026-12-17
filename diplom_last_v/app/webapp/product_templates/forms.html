@@ -10,13 +10,14 @@
     <label>Занятий в неделю<input type="number" name="sessions_per_week" min="1" max="7" required value="{{ athlete.sessions_per_week if athlete else 3 }}"></label>
     <label>До минут за занятие<input type="number" name="session_minutes" min="1" max="600" required value="{{ athlete.session_minutes if athlete else 45 }}"></label>
   </div>
-  <label>Методика тренера<textarea name="coach_method" rows="4" maxlength="2400" placeholder="Принципы подбора нагрузки, допустимые упражнения, чередование занятий и восстановление">{{ athlete.coach_method if athlete else '' }}</textarea></label>
+  <label>Индивидуальные дополнения к методике <span class="help">необязательно</span><textarea name="coach_method" rows="3" maxlength="2400" placeholder="Только особенности этого спортсмена: доступные дни, упражнения, дополнительные условия подготовки">{{ athlete.coach_method if athlete else '' }}</textarea></label>
+  <p class="help">Основная методика берётся из <a class="text-link" href="/settings#method-settings">настроек тренера</a>. Повторять её здесь не нужно. Ранее сохранённые указания для спортсмена продолжают учитываться.</p>
   <div class="field-pair">
     <label>Лимит длительности для ИИ, мин<input name="ai_session_limit" type="number" min="1" max="600" placeholder="Необязательно, например 30" value="{{ athlete.ai_session_limit or '' if athlete else '' }}"></label>
     <label>Минимум дней отдыха между занятиями<input name="min_rest_days" type="number" min="0" max="6" value="{{ athlete.min_rest_days if athlete else 0 }}" required></label>
   </div>
   <p class="help">Эти числовые ограничения программа проверяет до сохранения и утверждения черновика. 0 — без обязательного перерыва. Остальные условия текстовой методики проверяет тренер.</p>
-  <p class="help">ИИ использует эти сведения вместе с журналом. Укажите методику перед созданием черновика.</p>
+  <p class="help">ИИ объединит сохранённую методику и индивидуальные дополнения с данными журнала.</p>
 </details>
 {% endmacro %}
 

@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS demo_subscriptions (
     expires_at BIGINT NOT NULL CHECK (expires_at > activated_at)
 );
 INSERT INTO web_schema_migrations (version) VALUES (3) ON CONFLICT DO NOTHING;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS coach_method TEXT NOT NULL DEFAULT '';
+INSERT INTO web_schema_migrations (version) VALUES (4) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS legacy_imports (
     source_hash TEXT PRIMARY KEY,
     counts JSONB NOT NULL,
@@ -204,6 +206,14 @@ def journal_entries(db: psycopg.Connection, athlete_id: int, end: date) -> tuple
 
 def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
     start = end - timedelta(days=6)
+    # Keep the method stable inside an approval transaction while settings are edited.
+    coach = db.execute("SELECT coach_method FROM accounts WHERE id=%s AND role='coach' FOR SHARE",
+                       (athlete["coach_account_id"],)).fetchone()
+    base_method = coach["coach_method"] if coach else ""
+    individual_method = athlete["coach_method"]
+    method = (f"Основная методика тренера:\n{base_method}\n\n"
+              f"Индивидуальные дополнения для спортсмена:\n{individual_method}"
+              if base_method and individual_method else base_method or individual_method)
     args = (athlete["id"], start.isoformat(), end.isoformat())
     journal = [
         dict(row) for row in db.execute(
@@ -238,7 +248,7 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
         "goal": athlete["goal"],
         "sport": athlete["sport"],
         "training_context": athlete["training_context"],
-        "coach_method": athlete["coach_method"],
+        "coach_method": method,
         "sessions_per_week": athlete["sessions_per_week"],
         "session_minutes": athlete["session_minutes"],
         "hard_limits": {

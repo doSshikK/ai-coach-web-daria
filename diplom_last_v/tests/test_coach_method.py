@@ -12,6 +12,23 @@ from test_coach_agent import assessment, week
 real_review_method = agent.review_method
 
 
+@pytest.mark.asyncio
+async def test_weekly_notes_reach_both_model_requests_with_saved_method(week, monkeypatch):
+    week['request_notes'] = 'На эту неделю только вторник и суббота.'
+    monkeypatch.setattr(agent, 'settings', lambda: LLMSettings('groq', 'openai/gpt-oss-120b', 'fictional-key'))
+    call = AsyncMock(side_effect=[assessment().model_dump_json(), review().model_dump_json()])
+    monkeypatch.setattr(agent, 'groq_complete', call)
+    draft = await agent.request_draft(week, 'analysis')
+    candidate = agent.validated_report(week, draft, 'analysis', {
+        'summary': '', 'signals': [], 'draft_sessions': [], 'draft_adjustments': []})
+    await real_review_method(week, candidate)
+    assert call.await_count == 2
+    for request in call.await_args_list:
+        context = json.loads(request.args[1][1]['content'])
+        assert context['request_notes'] == week['request_notes']
+        assert context['coach_method'] == week['coach_method']
+
+
 def review(verdict='passed', issues=None, questions=None):
     return agent.MethodReview(verdict=verdict, checks=['Состав недели и содержание занятий.'],
                               issues=issues or [], questions=questions or [])

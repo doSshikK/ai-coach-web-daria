@@ -49,16 +49,26 @@ document.addEventListener("click", event => {
 });
 
 for (const form of document.querySelectorAll("form[data-async-label]")) {
-  const submit = form.querySelector("button[type=submit]");
-  const idle = submit.textContent;
-  form.addEventListener("submit", () => {
-    submit.textContent = form.dataset.asyncLabel;
-    submit.disabled = true;
+  const buttons = [...form.querySelectorAll("button[type=submit]")];
+  const idle = buttons.map(button => button.textContent);
+  form.addEventListener("submit", event => {
+    const submit = event.submitter || buttons[0];
+    // Disabled submit buttons are omitted from FormData; preserve the chosen action.
+    if (submit.name) {
+      const action = document.createElement("input");
+      action.type = "hidden";
+      action.name = submit.name;
+      action.value = submit.value;
+      action.dataset.asyncAction = "";
+      form.append(action);
+    }
+    submit.textContent = submit.dataset.asyncLabel || form.dataset.asyncLabel;
+    buttons.forEach(button => { button.disabled = true; });
     form.setAttribute("aria-busy", "true");
   });
   window.addEventListener("pageshow", () => {
-    submit.textContent = idle;
-    submit.disabled = false;
+    buttons.forEach((button, index) => { button.textContent = idle[index]; button.disabled = false; });
+    form.querySelectorAll("[data-async-action]").forEach(field => field.remove());
     form.removeAttribute("aria-busy");
   });
 }

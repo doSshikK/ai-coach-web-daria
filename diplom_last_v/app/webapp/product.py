@@ -45,6 +45,7 @@ NOTICES = {
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
     "account_profile": "Профиль сохранён.",
+    "coach_method": "Основная методика сохранена. Она будет учитываться для всех ваших спортсменов.",
     "password_changed": "Пароль изменён. Входы в этот аккаунт на других устройствах завершены.",
     "sessions_closed": "Другие входы в аккаунт завершены. На этом устройстве вы остались в системе.",
     "plan": "План обновлён.",
@@ -194,6 +195,10 @@ FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3,
 
 class AccountProfileForm(BaseModel):
     name: FullName
+
+
+class CoachMethodForm(BaseModel):
+    coach_method: Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)] = ""
 
 
 class PasswordChangeForm(BaseModel):
@@ -354,7 +359,7 @@ def current_account(request: Request, db: DB) -> dict | None:
     if not token or len(token) > 128:
         return None
     return db.execute(
-        """SELECT a.id, a.name, a.role, a.athlete_id, a.login FROM access_sessions AS s
+        """SELECT a.id, a.name, a.role, a.athlete_id, a.login, a.coach_method FROM access_sessions AS s
            JOIN accounts AS a ON a.id = s.account_id WHERE s.token_hash = %s AND s.expires > %s""",
         (digest(token), int(time.time())),
     ).fetchone()
@@ -443,6 +448,7 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "ai_session_limit": "Лимит длительности для ИИ", "min_rest_days": "Дни отдыха",
               "rpe": "Усилие RPE", "fatigue": "Усталость", "sleep_quality": "Качество сна",
               "notes": "Заметки", "pain": "Комментарий о боли", "code": "Код приглашения",
+              "coach_method": "Методика тренера", "request_notes": "Дополнительные указания",
               "current_password": "Текущий пароль", "new_password": "Новый пароль",
               "confirm_password": "Повтор нового пароля"}
     messages = []
@@ -577,6 +583,15 @@ def save_coach_profile(form: Annotated[AccountProfileForm, Form()], db: DB, acco
     with store.write(db):
         db.execute("UPDATE accounts SET name = %s WHERE id = %s", (form.name, account["id"]))
     return redirect("/settings#profile-settings", "account_profile")
+
+
+@app.post("/settings/coach-method")
+def save_coach_method(form: Annotated[CoachMethodForm, Form()], db: DB, account: Account):
+    require(account, "coach")
+    with store.write(db):
+        db.execute("UPDATE accounts SET coach_method=%s WHERE id=%s AND role='coach'",
+                   (form.coach_method, account["id"]))
+    return redirect("/settings#method-settings", "coach_method")
 
 
 @app.get("/setup")
@@ -805,7 +820,8 @@ def athlete_page(
             current_checkin=next((item for item in context["checkins"] if item["date"] == selected_day.isoformat()), None),
         )
     else:
-        latest_hash = store.fingerprint(store.snapshot(db, athlete, today))
+        context["week"] = store.snapshot(db, athlete, today)
+        latest_hash = store.fingerprint(context["week"])
         context["analyses"] = [
             analysis_presentation(row, latest_hash, index == 0, today)
             for index, row in enumerate(db.execute(
@@ -999,14 +1015,17 @@ def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, a
 async def run_analysis(
     athlete_id: int, db: DB, account: Account,
     mode: Annotated[Literal["analysis", "plan"], Form()] = "analysis",
+    request_notes: Annotated[str, Form(max_length=1600)] = "",
 ):
     require(account, "coach")
     athlete = athlete_for(db, account, athlete_id)
     end = store.today()
     week = store.snapshot(db, athlete, end)
     snapshot_hash = store.fingerprint(week)
+    request_notes = request_notes.strip()
+    request_week = {**week, "request_notes": request_notes} if request_notes else week
     try:
-        result = await build_report(week, mode)
+        result = await build_report(request_week, mode)
     except ModelUnavailable as error:
         raise HTTPException(503, str(error)) from error
     with store.write(db, athlete_id):
@@ -1017,7 +1036,7 @@ async def run_analysis(
             "SELECT snapshot_hash, result, review FROM analyses WHERE athlete_id = %s ORDER BY id DESC LIMIT 1",
             (athlete_id,),
         ).fetchone()
-        payload = result
+        payload = {**result, "request_notes": request_notes} if request_notes else result
         if not latest or (latest["snapshot_hash"], latest["result"], latest["review"]) != (
             snapshot_hash, payload, "pending",
         ):

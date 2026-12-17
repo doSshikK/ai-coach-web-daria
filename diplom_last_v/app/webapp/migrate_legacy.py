@@ -28,6 +28,8 @@ def migrate(source: Path) -> dict:
             raise ValueError('В исходной базе нарушены связи. Перенос остановлен.')
         records={table:[dict(row) for row in old.execute(f'SELECT * FROM {table}')] for table in TABLES}
     coach_ids=[row['id'] for row in records['accounts'] if row['role']=='coach']
+    for account in records['accounts']:
+        account.setdefault('coach_method','')
     for athlete in records['athletes']:
         for key,value in DEFAULTS.items():
             athlete.setdefault(key,value)
