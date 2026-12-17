@@ -29,6 +29,8 @@ services:
         value: openai/gpt-oss-120b
       - key: GROQ_API_KEY
         sync: false
+      - key: AI_COACH_INITIAL_OWNER
+        sync: false
 
 databases:
   - name: ai-coach-postgres

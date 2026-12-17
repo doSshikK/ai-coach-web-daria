@@ -149,6 +149,8 @@ def initialize() -> None:
     with connection() as db, db.transaction():
         db.execute("SELECT pg_advisory_xact_lock(4843470121)")
         db.execute(SCHEMA)
+        from app.webapp.product_bootstrap import import_owner
+        import_owner(db)
 
 
 @contextmanager
