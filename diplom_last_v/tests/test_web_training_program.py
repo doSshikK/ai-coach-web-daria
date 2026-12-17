@@ -1,0 +1,105 @@
+import json
+from datetime import timedelta
+from unittest.mock import AsyncMock
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from app.core import coach_agent as agent
+from app.core.training_profile import TrainingProfile
+from app.core.training_program import DetailedSession, ExerciseSet, materialize
+from app.webapp import product, product_store as store
+from test_web_product import signed_in
+
+
+def exercises():
+    values=[('march','warmup',1,None,180,0),('glute_bridge','main',3,10,None,60),('bird_dog','main',2,6,None,30),
+            ('glute_stretch','cooldown',1,None,30,15),('relax','cooldown',1,None,120,0)]
+    return [ExerciseSet(exercise_id=key,phase=phase,sets=sets,repetitions=reps,work_seconds=seconds,
+                        distance_m=None,rest_seconds=rest,effort=4) for key,phase,sets,reps,seconds,rest in values]
+
+
+def complete_profile(coach,path):
+    response=coach.post(path+'/profile',data=dict(name='Тестовый спортсмен',sport='Фитнес',goal='Ягодицы, спина и гибкость',
+        primary_goal='glutes',secondary_goals=['back','flexibility'],level='beginner',place='home',activity='fitness',
+        limitations='Ограничений нет со слов спортсмена.',session_minutes=45,min_rest_days=1,
+        coach_method='Умеренное усилие 3–5/10, разминка и завершение, без максимальных попыток.'))
+    assert response.status_code==200
+    return response
+
+
+def save_program(coach,path,today):
+    return coach.post(path+'/workouts',data=dict(day=str(today),title='Ягодицы и спина',minutes=45,
+        prescription_focus='Разгибание таза, контроль корпуса и подвижность.',
+        prescription_json=json.dumps([e.model_dump() for e in exercises()])))
+
+
+def test_multiple_goals_and_concrete_program_survive_save_edit_and_snapshot(signed_in):
+    coach,athlete,path,today=signed_in
+    complete_profile(coach,path)
+    page=save_program(coach,path,today)
+    assert page.status_code==200 and 'Ягодичный мост на полу' in page.text
+    with store.connection() as db:
+        person=db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        assert person['training_profile']['secondary_goals']==['back','flexibility']
+        workout=db.execute('SELECT * FROM workouts WHERE id=2').fetchone()
+        assert workout['prescription']['version']==2 and workout['minutes']<45
+        assert workout['minutes']==(workout['prescription']['estimated_seconds']+59)//60
+        assert store.snapshot(db,person,today)['training_profile']['primary_goal']=='glutes'
+    changed=exercises();changed[1].repetitions=12
+    edited=coach.post(path+'/workouts/2',data=dict(day=str(today),title='Ягодицы и спина',minutes=45,
+        prescription_focus='Контролируемая техника.',prescription_json=json.dumps([e.model_dump() for e in changed])))
+    assert edited.status_code==200 and '3 × 12 повт.' in edited.text
+    assert athlete.post(path+'/workouts/2',data=dict(day=str(today),title='Подмена',minutes=30)).status_code==403
+
+
+def test_actual_exercise_results_are_owned_and_reach_progress_and_generator(signed_in):
+    coach,athlete,path,today=signed_in
+    complete_profile(coach,path);assert save_program(coach,path,today).status_code==200
+    result=json.dumps([dict(exercise_id='glute_bridge',completed_sets=3,repetitions=10)])
+    page=athlete.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=result))
+    assert page.status_code==200
+    overview=coach.get(path)
+    assert overview.context['exercise_progress'][0]['name']=='Ягодичный мост на полу'
+    with store.connection() as db:
+        week=store.snapshot(db,db.execute('SELECT * FROM athletes WHERE id=1').fetchone(),today)
+        assert week['training_log'][-1]['exercise_results'][0]['repetitions']==10
+    bad=json.dumps([dict(exercise_id='hip_thrust',completed_sets=3,repetitions=10)])
+    assert athlete.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=bad)).status_code==422
+    assert coach.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=result)).status_code==403
+
+
+def test_equipment_and_missing_profile_cannot_be_bypassed_by_constructor(signed_in):
+    coach,_,path,today=signed_in
+    assert save_program(coach,path,today).status_code==422  # Existing profile is for running, not gym equipment.
+    complete_profile(coach,path)
+    values=exercises();values[1].exercise_id='hip_thrust'
+    response=coach.post(path+'/workouts',data=dict(day=str(today),title='Мост с гантелью',minutes=45,
+        prescription_focus='Ягодицы',prescription_json=json.dumps([e.model_dump() for e in values])))
+    assert response.status_code==422
+    with store.connection() as db:
+        assert db.execute('SELECT count(*) AS n FROM workouts').fetchone()['n']==1
+
+
+def test_v2_generation_keeps_coach_approval_and_rechecks_canonical_content(signed_in,monkeypatch):
+    coach,athlete,path,today=signed_in
+    complete_profile(coach,path);coach.post(path+'/workouts/1/delete')
+    draft=agent.DetailedWeekPlan(summary='Ягодицы, спина и гибкость с отдыхом.',needs_review=False,questions=[],
+        signals=[agent.Observation(observation='Есть отчёт о тренировке.',dates=[today])],
+        sessions=[DetailedSession(day_offset=day,title='Ягодицы и спина',focus='Разгибание таза и контроль корпуса.',
+                                  reason='Цели и начальный уровень.',exercises=exercises()) for day in (1,3,5)])
+    monkeypatch.setattr(agent,'request_draft',AsyncMock(return_value=draft))
+    response=coach.post(path+'/analysis',data={'mode':'plan'})
+    assert response.status_code==200 and 'Утвердить неделю' in response.text, response.context.get('analyses')
+    assert 'Ягодичный мост на полу' in response.text and '3 × 10 повт.' in response.text
+    assert 'Ягодичный мост на полу' not in athlete.get(path+'?tab=plan').text
+    with store.connection() as db:
+        record=db.execute('SELECT result FROM analyses WHERE id=1').fetchone()['result']
+        record['draft_sessions'][0]['minutes']=1
+        db.execute('UPDATE analyses SET result=%s WHERE id=1',(Jsonb(record),))
+    assert coach.post(path+'/analyses/1/review',data={'review':'approved'}).status_code==409
+    with store.connection() as db:
+        record['draft_sessions'][0]['minutes']=materialize(draft.sessions[0],store.snapshot(db,db.execute('SELECT * FROM athletes WHERE id=1').fetchone(),today))['minutes']
+        db.execute('UPDATE analyses SET result=%s WHERE id=1',(Jsonb(record),))
+    assert coach.post(path+'/analyses/1/review',data={'review':'approved'}).status_code==200
+    assert '3 × 10 повт.' in athlete.get(path+'?tab=plan').text

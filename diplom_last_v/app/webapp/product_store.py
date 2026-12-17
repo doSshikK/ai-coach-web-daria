@@ -120,6 +120,13 @@ CREATE TABLE IF NOT EXISTS demo_subscriptions (
 INSERT INTO web_schema_migrations (version) VALUES (3) ON CONFLICT DO NOTHING;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS coach_method TEXT NOT NULL DEFAULT '';
 INSERT INTO web_schema_migrations (version) VALUES (4) ON CONFLICT DO NOTHING;
+ALTER TABLE athletes ADD COLUMN IF NOT EXISTS training_profile JSONB NOT NULL DEFAULT '{}'
+    CHECK (jsonb_typeof(training_profile)='object');
+ALTER TABLE workouts ADD COLUMN IF NOT EXISTS prescription JSONB NOT NULL DEFAULT '{}'
+    CHECK (jsonb_typeof(prescription)='object');
+ALTER TABLE workout_logs ADD COLUMN IF NOT EXISTS exercise_results JSONB NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(exercise_results)='array');
+INSERT INTO web_schema_migrations (version) VALUES (5) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS legacy_imports (
     source_hash TEXT PRIMARY KEY,
     counts JSONB NOT NULL,
@@ -155,6 +162,8 @@ def initialize() -> None:
         import_owner(db)
         from app.webapp.sample_team import import_team
         import_team(db)
+        from app.webapp.sample_program_upgrade import upgrade
+        upgrade(db)
 
 
 @contextmanager
@@ -219,7 +228,7 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
     args = (athlete["id"], start.isoformat(), end.isoformat())
     journal = [
         dict(row) for row in db.execute(
-            """SELECT date, title, status, rpe, notes FROM workout_logs
+            """SELECT date, title, status, rpe, notes, exercise_results FROM workout_logs
                WHERE athlete_id = %s AND date BETWEEN %s AND %s ORDER BY date, id""", args,
         )
     ]
@@ -232,7 +241,7 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
     plan = [
         dict(row) for row in db.execute(
             """SELECT id AS session_id, date, title, minutes, instructions,
-                      recovery_title, recovery_minutes, recovery_instructions
+                      recovery_title, recovery_minutes, recovery_instructions, prescription
                FROM workouts WHERE athlete_id = %s AND date > %s AND date <= %s ORDER BY date, id""",
             (athlete["id"], end.isoformat(), (end + timedelta(days=7)).isoformat()),
         )
@@ -250,6 +259,7 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
         "goal": athlete["goal"],
         "sport": athlete["sport"],
         "training_context": athlete["training_context"],
+        "training_profile": athlete.get('training_profile',{}),
         "coach_method": method,
         "sessions_per_week": athlete["sessions_per_week"],
         "session_minutes": athlete["session_minutes"],

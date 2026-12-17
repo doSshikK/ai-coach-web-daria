@@ -238,3 +238,66 @@ if (settingsNavigation) {
   updateSettingsNavigation();
   window.addEventListener('hashchange', updateSettingsNavigation);
 }
+
+
+// A concrete prescription is submitted as typed exercise rows, never arbitrary HTML.
+for (const editor of document.querySelectorAll('[data-program-editor]')) {
+  const form=editor.closest('form');
+  const rows=editor.querySelector('[data-program-rows]');
+  const enabled=editor.querySelector('[data-program-enabled]');
+  const hidden=editor.querySelector('[name=prescription_json]');
+  function updateRow(row) {
+    const option=row.querySelector('[data-exercise-id]').selectedOptions[0];
+    const mode=option?.dataset.mode;
+    const volume=row.querySelector('[data-volume]');
+    row.querySelector('[data-volume-label]').textContent=({reps:'Повторы на подход / сторону',time:'Секунд на подход / сторону',distance:'Метров за отрезок'})[mode]||'Объём';
+    volume.step=mode==='distance'?'25':'1';
+    volume.min=mode==='distance'?'25':mode==='time'?'10':'1';
+    volume.max=mode==='distance'?'10000':mode==='time'?'3600':'30';
+  }
+  function serialize() {
+    hidden.value=enabled.checked?JSON.stringify([...rows.querySelectorAll('[data-program-row]')].map(row=>{
+      const selector=row.querySelector('[data-exercise-id]');
+      const mode=selector.selectedOptions[0]?.dataset.mode;
+      const amount=Number(row.querySelector('[data-volume]').value);
+      return {exercise_id:selector.value,phase:row.querySelector('[data-phase]').value,
+        sets:Number(row.querySelector('[data-sets]').value),repetitions:mode==='reps'?amount:null,
+        work_seconds:mode==='time'?amount:null,distance_m:mode==='distance'?amount:null,
+        rest_seconds:Number(row.querySelector('[data-rest]').value),effort:Number(row.querySelector('[data-effort]').value)};
+    })):'';
+    for (const control of rows.querySelectorAll('input,select')) control.disabled=!enabled.checked;
+    const focus=editor.querySelector('[name=prescription_focus]');focus.required=enabled.checked;
+    if (form.elements.minutes) form.elements.minutes.readOnly=enabled.checked;
+    if (form.elements.instructions) form.elements.instructions.readOnly=enabled.checked;
+  }
+  editor.addEventListener('change',event=>{const row=event.target.closest('[data-program-row]');if(row)updateRow(row);serialize();});
+  editor.addEventListener('input',serialize);
+  editor.querySelector('[data-add-exercise]').addEventListener('click',()=>{
+    if(rows.querySelectorAll('[data-program-row]').length>=12)return;
+    rows.append(editor.querySelector('template').content.cloneNode(true));enabled.checked=true;serialize();
+  });
+  rows.addEventListener('click',event=>{if(event.target.closest('[data-remove-exercise]')){event.target.closest('[data-program-row]').remove();serialize();}});
+  for(const row of rows.querySelectorAll('[data-program-row]'))updateRow(row);
+  form.addEventListener('submit',serialize);serialize();
+}
+for(const form of document.querySelectorAll('form[data-journal]')){
+  const target=form.elements.exercise_results;
+  if(!target)continue;
+  form.addEventListener('submit',()=>{
+    const result=[];
+    if(form.elements.status.value!=='Пропущено')for(const row of form.querySelectorAll('[data-exercise-result]')){
+      const sets=row.querySelector('[data-result-field=completed_sets]');
+      if(sets.value==='')continue;
+      const entry={exercise_id:row.dataset.exerciseResult,completed_sets:Number(sets.value)};
+      for(const field of row.querySelectorAll('[data-result-field]'))entry[field.dataset.resultField]=field.value===''?null:Number(field.value);
+      result.push(entry);
+    }
+    target.value=JSON.stringify(result);
+  });
+}
+for(const primary of document.querySelectorAll('select[name=primary_goal]')){
+  function update(){for(const box of primary.form.querySelectorAll('input[name=secondary_goals]')){box.disabled=box.value===primary.value;if(box.disabled)box.checked=false;}}
+  primary.addEventListener('change',update);update();
+}
+const catalogueSearch=document.querySelector('[data-catalog-search]');
+catalogueSearch?.addEventListener('input',()=>{const query=catalogueSearch.value.toLocaleLowerCase().trim();for(const entry of document.querySelectorAll('[data-catalog-entry]'))entry.hidden=!entry.textContent.toLocaleLowerCase().includes(query);});

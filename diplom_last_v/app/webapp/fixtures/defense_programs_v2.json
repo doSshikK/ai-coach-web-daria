@@ -1,0 +1,1856 @@
+{
+  "id": "sample-programs-v2-2026-12-17",
+  "people": [
+    {
+      "key": "maria",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "glutes",
+        "secondary_goals": [
+          "back",
+          "flexibility"
+        ],
+        "level": "beginner",
+        "place": "gym",
+        "equipment": [
+          "dumbbells",
+          "bench",
+          "cables",
+          "machines",
+          "bands"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "Основной акцент — ягодицы; дополнительно тяговые движения для спины и мягкая подвижность.",
+        "baseline": "Есть 8 месяцев беговой подготовки. В силовых упражнениях начальный уровень; рабочие веса подбираются с тренером.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "За 10 недель освоить регулярную силовую подготовку с акцентом на ягодичные мышцы, спину и гибкость.",
+      "session_minutes": 45,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Есть 8 месяцев беговой подготовки. В силовых упражнениях начальный уровень; рабочие веса подбираются с тренером. Доступные дни: вторник, четверг и суббота.",
+      "programs": [
+        {
+          "title": "Ягодицы и спина: освоение техники",
+          "focus": "Контролируемое разгибание таза и горизонтальная тяга.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "hip_thrust",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "db_rdl",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "cable_row",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 75,
+              "effort": 4
+            },
+            {
+              "exercise_id": "hip_abduction",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 15,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Ягодицы: односторонняя работа",
+          "focus": "Ровное усилие справа и слева, контроль таза.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "glute_bridge",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "reverse_lunge",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 8,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 75,
+              "effort": 4
+            },
+            {
+              "exercise_id": "db_row",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 75,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Ягодицы и спина: закрепление",
+          "focus": "Повторить освоенный объём с умеренным усилием.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "goblet_squat",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "hip_thrust",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "band_row",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        }
+      ]
+    },
+    {
+      "key": "alexey",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "back",
+        "secondary_goals": [
+          "whole_body"
+        ],
+        "level": "beginner",
+        "place": "gym",
+        "equipment": [
+          "dumbbells",
+          "bench",
+          "cables",
+          "machines",
+          "bands"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "Больше горизонтальных тяг и контроля корпуса; без максимальных попыток.",
+        "baseline": "Предыдущая подготовка — любительский бег; знаком с базовыми движениями без больших отягощений.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "Укрепить мышцы спины и всё тело, освоить тяговые упражнения и регулярно заниматься 3 раза в неделю.",
+      "session_minutes": 45,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Предыдущая подготовка — любительский бег; знаком с базовыми движениями без больших отягощений. Доступные дни: вторник, четверг и суббота.",
+      "programs": [
+        {
+          "title": "Спина: горизонтальная и вертикальная тяга",
+          "focus": "Освоить устойчивый корпус и движение лопаток.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "cable_row",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "lat_pulldown",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "goblet_squat",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "db_press",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "chest_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Спина и всё тело",
+          "focus": "Односторонняя тяга и контроль корпуса.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "db_row",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 75,
+              "effort": 4
+            },
+            {
+              "exercise_id": "band_row",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "wall_pushup",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_bridge",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "chest_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Спина: закрепление техники",
+          "focus": "Умеренный объём без увеличения веса.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "cable_row",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 75,
+              "effort": 4
+            },
+            {
+              "exercise_id": "lat_pulldown",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 75,
+              "effort": 4
+            },
+            {
+              "exercise_id": "bird_dog",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 6,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "box_squat",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "hamstring_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        }
+      ]
+    },
+    {
+      "key": "elena",
+      "training_profile": {
+        "activity": "swimming",
+        "primary_goal": "endurance",
+        "secondary_goals": [],
+        "level": "beginner",
+        "place": "pool",
+        "equipment": [
+          "pool",
+          "board"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "",
+        "baseline": "Кроль освоен, непрерывно комфортно 100 м; 100 м примерно за 2:50.",
+        "swim_pace_seconds_100m": 170,
+        "swim_continuous_m": 100,
+        "pool_length_m": 25
+      },
+      "goal": "За 8 недель улучшить координацию кроля и проплывать 400 м в спокойном непрерывном темпе.",
+      "session_minutes": 40,
+      "coach_method": "Чередовать технику кроля, спокойную работу на выносливость и комбинированное закрепление. Не использовать задержки дыхания, ныряние на время и предельные отрезки. Отдых входит в основную часть.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Кроль освоен, непрерывно комфортно 100 м; 100 м примерно за 2:50. Доступные дни: вторник, четверг и суббота.",
+      "programs": [
+        {
+          "title": "Кроль: положение тела и работа ног",
+          "focus": "Ровный выдох, вытяжение и сохранение техники на заданных отрезках.",
+          "exercises": [
+            {
+              "exercise_id": "easy_swim",
+              "phase": "warmup",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 45,
+              "effort": 2
+            },
+            {
+              "exercise_id": "kick_board",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "long_crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "crawl",
+              "phase": "main",
+              "sets": 6,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "easy_swim",
+              "phase": "cooldown",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 2
+            }
+          ],
+          "reason": "Отрезки не длиннее указанной непрерывной возможности; темп и отдых учтены в длительности."
+        },
+        {
+          "title": "Кроль: ровные отрезки",
+          "focus": "Ровный выдох, вытяжение и сохранение техники на заданных отрезках.",
+          "exercises": [
+            {
+              "exercise_id": "easy_swim",
+              "phase": "warmup",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 45,
+              "effort": 2
+            },
+            {
+              "exercise_id": "long_crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 100,
+              "rest_seconds": 45,
+              "effort": 5
+            },
+            {
+              "exercise_id": "easy_swim",
+              "phase": "cooldown",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 2
+            }
+          ],
+          "reason": "Отрезки не длиннее указанной непрерывной возможности; темп и отдых учтены в длительности."
+        },
+        {
+          "title": "Кроль: закрепление координации",
+          "focus": "Ровный выдох, вытяжение и сохранение техники на заданных отрезках.",
+          "exercises": [
+            {
+              "exercise_id": "easy_swim",
+              "phase": "warmup",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 45,
+              "effort": 2
+            },
+            {
+              "exercise_id": "kick_board",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "long_crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "easy_swim",
+              "phase": "cooldown",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 2
+            }
+          ],
+          "reason": "Отрезки не длиннее указанной непрерывной возможности; темп и отдых учтены в длительности."
+        }
+      ]
+    },
+    {
+      "key": "ilya",
+      "training_profile": {
+        "activity": "cycling",
+        "primary_goal": "endurance",
+        "secondary_goals": [],
+        "level": "beginner",
+        "place": "gym",
+        "equipment": [
+          "bike"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "",
+        "baseline": "Два года любительских поездок, затем два месяца перерыва; сейчас привычное сопротивление ощущается тяжелее.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "Вернуться к двум регулярным велозанятиям в неделю после перерыва, без наращивания нагрузки на фоне усталости.",
+      "session_minutes": 40,
+      "coach_method": "На этапе возвращения только равномерное вращение, без тяжёлых передач и ускорений. При росте усталости на нескольких отметках не повышать нагрузку; рассмотреть уменьшение основной части ближайших занятий. Техника педалирования важнее сопротивления.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Два года любительских поездок, затем два месяца перерыва; сейчас привычное сопротивление ощущается тяжелее. Доступные дни: среда и суббота.",
+      "programs": [
+        {
+          "title": "Вело: восстановление регулярности",
+          "focus": "Умеренный объём при возвращении после перерыва; без наращивания на фоне усталости.",
+          "exercises": [
+            {
+              "exercise_id": "cycling",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 360,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "cycling",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": 480,
+              "distance_m": null,
+              "rest_seconds": 120,
+              "effort": 4
+            },
+            {
+              "exercise_id": "cycling",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 240,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            }
+          ],
+          "reason": "Последние оценки усталости выросли, поэтому основная работа ограничена двумя лёгкими интервалами."
+        },
+        {
+          "title": "Вело: ровное вращение без ускорений",
+          "focus": "Умеренный объём при возвращении после перерыва; без наращивания на фоне усталости.",
+          "exercises": [
+            {
+              "exercise_id": "cycling",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 360,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "cycling",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": 480,
+              "distance_m": null,
+              "rest_seconds": 120,
+              "effort": 4
+            },
+            {
+              "exercise_id": "cycling",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 240,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            }
+          ],
+          "reason": "Последние оценки усталости выросли, поэтому основная работа ограничена двумя лёгкими интервалами."
+        }
+      ]
+    },
+    {
+      "key": "artem",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "muscle_gain",
+        "secondary_goals": [
+          "back",
+          "legs"
+        ],
+        "level": "intermediate",
+        "place": "gym",
+        "equipment": [
+          "dumbbells",
+          "bench",
+          "cables",
+          "machines",
+          "bands"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "",
+        "baseline": "Год силовых занятий; знаком с базовыми движениями. В последнем опросе усталость 8/10.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "Развивать мышечную массу с акцентом на спину и ноги; следующая нагрузка — после оценки высокой усталости.",
+      "session_minutes": 45,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Год силовых занятий; знаком с базовыми движениями. В последнем опросе усталость 8/10. Доступные дни: вторник, четверг и суббота.",
+      "programs": []
+    },
+    {
+      "key": "daria",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "whole_body",
+        "secondary_goals": [
+          "fat_loss"
+        ],
+        "level": "beginner",
+        "place": "home",
+        "equipment": [
+          "bands",
+          "bench"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "Без прыжков. Короткие понятные занятия с акцентом на регулярность.",
+        "baseline": "Два месяца домашних занятий, преимущественно сидячая работа. Привычные упражнения с весом тела и лентой.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "За 8 недель укрепить всё тело и закрепить две домашние тренировки в неделю; поддержать общую двигательную активность.",
+      "session_minutes": 30,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Два месяца домашних занятий, преимущественно сидячая работа. Привычные упражнения с весом тела и лентой. Доступные дни: среда и суббота.",
+      "programs": [
+        {
+          "title": "Домашнее всё тело: базовые движения",
+          "focus": "Ноги, тяга, жим и контроль корпуса.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "box_squat",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "band_row",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "wall_pushup",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 8,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "bird_dog",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 6,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Домашнее всё тело: закрепление",
+          "focus": "Повторить нагрузку без спешки и прыжков.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "glute_bridge",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "incline_pushup",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 8,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "band_row",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "calf_raise",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        }
+      ]
+    },
+    {
+      "key": "nikita",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "legs",
+        "secondary_goals": [
+          "glutes"
+        ],
+        "level": "beginner",
+        "place": "gym",
+        "equipment": [
+          "dumbbells",
+          "bench",
+          "cables",
+          "machines",
+          "bands"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "",
+        "baseline": "Год любительской велоподготовки. Целенаправленную силовую подготовку начинает с небольших рабочих весов.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "Развить мышцы ног и ягодиц, освоить силовую технику и регулярно заниматься 3 раза в неделю.",
+      "session_minutes": 50,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Год любительской велоподготовки. Целенаправленную силовую подготовку начинает с небольших рабочих весов. Доступные дни: вторник, четверг и суббота.",
+      "programs": [
+        {
+          "title": "Ноги и ягодицы: базовая техника",
+          "focus": "Управляемое приседание и разгибание таза.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "goblet_squat",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "hip_thrust",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "calf_raise",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Задняя поверхность бедра и ягодицы",
+          "focus": "Различать движение таза и поясницы.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "db_rdl",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "reverse_lunge",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 8,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 90,
+              "effort": 4
+            },
+            {
+              "exercise_id": "cable_row",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "hamstring_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Ноги: закрепление",
+          "focus": "Повторить знакомые движения с умеренным усилием.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "box_squat",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_bridge",
+              "phase": "main",
+              "sets": 3,
+              "repetitions": 12,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "calf_raise",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 15,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        }
+      ]
+    },
+    {
+      "key": "anastasia",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "flexibility",
+        "secondary_goals": [
+          "whole_body"
+        ],
+        "level": "beginner",
+        "place": "home",
+        "equipment": [],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "Без прыжков и резких движений. Удержания только до комфортного натяжения, без боли.",
+        "baseline": "Есть 4 месяца лёгкого бега с ходьбой. В упражнениях на подвижность и силу начальный уровень.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "За 8 недель улучшить комфортную подвижность плеч, грудного отдела и тазобедренных суставов, укрепить всё тело.",
+      "session_minutes": 30,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Есть 4 месяца лёгкого бега с ходьбой. В упражнениях на подвижность и силу начальный уровень. Доступные дни: вторник, четверг и суббота.",
+      "programs": [
+        {
+          "title": "Подвижность и контроль корпуса",
+          "focus": "Комфортная подвижность грудного отдела и тазобедренных суставов.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "thoracic_rotation",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 6,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "hip_flexor_stretch",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 4
+            },
+            {
+              "exercise_id": "wall_pushup",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 8,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "bird_dog",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 6,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Гибкость и лёгкая сила",
+          "focus": "Ровное дыхание при мягком натяжении и простых силовых движениях.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "hamstring_stretch",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 4
+            },
+            {
+              "exercise_id": "chest_stretch",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_bridge",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "dead_bug",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 6,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        },
+        {
+          "title": "Подвижность: закрепление",
+          "focus": "Повторить освоенную амплитуду, без форсирования растяжки.",
+          "exercises": [
+            {
+              "exercise_id": "march",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 180,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "shoulder_warmup",
+              "phase": "warmup",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 2
+            },
+            {
+              "exercise_id": "thoracic_rotation",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 6,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 4
+            },
+            {
+              "exercise_id": "wall_pushup",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 8,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "calf_raise",
+              "phase": "main",
+              "sets": 2,
+              "repetitions": 10,
+              "work_seconds": null,
+              "distance_m": null,
+              "rest_seconds": 60,
+              "effort": 4
+            },
+            {
+              "exercise_id": "glute_stretch",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 30,
+              "distance_m": null,
+              "rest_seconds": 15,
+              "effort": 2
+            },
+            {
+              "exercise_id": "relax",
+              "phase": "cooldown",
+              "sets": 1,
+              "repetitions": null,
+              "work_seconds": 120,
+              "distance_m": null,
+              "rest_seconds": 0,
+              "effort": 1
+            }
+          ],
+          "reason": "Объём начального этапа под выбранные цели; рабочие подходы без отказа."
+        }
+      ]
+    },
+    {
+      "key": "pavel",
+      "training_profile": {
+        "activity": "swimming",
+        "primary_goal": "endurance",
+        "secondary_goals": [],
+        "level": "intermediate",
+        "place": "pool",
+        "equipment": [
+          "pool",
+          "board"
+        ],
+        "limitations": "Ограничений нет со слов спортсмена.",
+        "excluded_movements": [],
+        "preferences": "",
+        "baseline": "Два года плавания; комфортно непрерывно 400 м, ровный темп около 2:20 на 100 м.",
+        "swim_pace_seconds_100m": 140,
+        "swim_continuous_m": 400,
+        "pool_length_m": 25
+      },
+      "goal": "За 12 недель улучшить устойчивость техники кроля и комфортно проплывать 800 м с ровным темпом.",
+      "session_minutes": 45,
+      "coach_method": "Сначала технические упражнения, затем специальная выносливость. Чередовать техническое, равномерное и комбинированное занятие. Исключить задержки дыхания и максимальные ускорения. Паузы учитывать в длительности.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Два года плавания; комфортно непрерывно 400 м, ровный темп около 2:20 на 100 м. Доступные дни: вторник, четверг и суббота.",
+      "programs": [
+        {
+          "title": "Кроль: устойчивый гребок",
+          "focus": "Ровный выдох, вытяжение и сохранение техники на заданных отрезках.",
+          "exercises": [
+            {
+              "exercise_id": "easy_swim",
+              "phase": "warmup",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 45,
+              "effort": 2
+            },
+            {
+              "exercise_id": "kick_board",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 25,
+              "effort": 4
+            },
+            {
+              "exercise_id": "long_crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 25,
+              "effort": 4
+            },
+            {
+              "exercise_id": "crawl",
+              "phase": "main",
+              "sets": 6,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "easy_swim",
+              "phase": "cooldown",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 2
+            }
+          ],
+          "reason": "Отрезки не длиннее указанной непрерывной возможности; темп и отдых учтены в длительности."
+        },
+        {
+          "title": "Кроль: специальная выносливость",
+          "focus": "Ровный выдох, вытяжение и сохранение техники на заданных отрезках.",
+          "exercises": [
+            {
+              "exercise_id": "easy_swim",
+              "phase": "warmup",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 45,
+              "effort": 2
+            },
+            {
+              "exercise_id": "long_crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 25,
+              "effort": 4
+            },
+            {
+              "exercise_id": "crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 150,
+              "rest_seconds": 45,
+              "effort": 5
+            },
+            {
+              "exercise_id": "easy_swim",
+              "phase": "cooldown",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 2
+            }
+          ],
+          "reason": "Отрезки не длиннее указанной непрерывной возможности; темп и отдых учтены в длительности."
+        },
+        {
+          "title": "Кроль: техника в ровном ритме",
+          "focus": "Ровный выдох, вытяжение и сохранение техники на заданных отрезках.",
+          "exercises": [
+            {
+              "exercise_id": "easy_swim",
+              "phase": "warmup",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 45,
+              "effort": 2
+            },
+            {
+              "exercise_id": "long_crawl",
+              "phase": "main",
+              "sets": 4,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 25,
+              "rest_seconds": 25,
+              "effort": 4
+            },
+            {
+              "exercise_id": "crawl",
+              "phase": "main",
+              "sets": 6,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 100,
+              "rest_seconds": 30,
+              "effort": 4
+            },
+            {
+              "exercise_id": "easy_swim",
+              "phase": "cooldown",
+              "sets": 2,
+              "repetitions": null,
+              "work_seconds": null,
+              "distance_m": 50,
+              "rest_seconds": 30,
+              "effort": 2
+            }
+          ],
+          "reason": "Отрезки не длиннее указанной непрерывной возможности; темп и отдых учтены в длительности."
+        }
+      ]
+    },
+    {
+      "key": "olga",
+      "training_profile": {
+        "activity": "fitness",
+        "primary_goal": "glutes",
+        "secondary_goals": [
+          "legs"
+        ],
+        "level": "beginner",
+        "place": "gym",
+        "equipment": [
+          "dumbbells",
+          "bench",
+          "cables",
+          "machines",
+          "bands"
+        ],
+        "limitations": "После последнего занятия дискомфорт в правом колене при приседании. Ожидается решение тренера, нагрузка не назначена.",
+        "excluded_movements": [
+          "knee_flexion"
+        ],
+        "preferences": "",
+        "baseline": "Девять месяцев силовой подготовки с тренером, знакома с базовыми упражнениями.",
+        "swim_pace_seconds_100m": null,
+        "swim_continuous_m": null,
+        "pool_length_m": 25
+      },
+      "goal": "Укреплять ягодичные мышцы и ноги; возобновление и подбор упражнений после отдельного решения тренера по колену.",
+      "session_minutes": 40,
+      "coach_method": "Начальный этап: освоение техники, умеренное усилие 3–5/10, без отказа и максимальных весов. Чередовать акценты занятий и сохранять восстановление. Повышать один параметр после двух сопоставимых успешных отчётов. Боль и высокая усталость требуют отдельного решения тренера.",
+      "training_context": "Вымышленный спортсмен для демонстрации. Девять месяцев силовой подготовки с тренером, знакома с базовыми упражнениями. Доступные дни: среда и суббота.",
+      "programs": []
+    }
+  ]
+}

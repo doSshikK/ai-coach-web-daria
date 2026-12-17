@@ -18,13 +18,14 @@ from app.core.llm_settings import LLMSettings
 from app.core.weekly import ModelUnavailable
 from app.webapp import product, product_store as store
 from test_web_product import BrowserClient, signed_in
+from program_fixtures import Assessment, Adjustment
 
 
 def assessment(today):
-    return agent.Assessment(
+    return Assessment(
         summary='Учебная правка: сократить занятие.', needs_review=False, questions=[],
         signals=[agent.Observation(observation='Есть запись о тренировке.', dates=[today])],
-        adjustments=[agent.Adjustment(session_id=1, title='Лёгкая ходьба',
+        adjustments=[Adjustment(session_id=1, title='Лёгкая ходьба',
             blocks=[agent.Block(title='Ходьба', minutes=n, description='Спокойный темп') for n in (5,10,5)],
             reason='По записи спортсмена.')],
     )

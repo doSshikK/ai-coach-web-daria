@@ -1,4 +1,5 @@
 """Groq API со структурированным ответом и проверкой TLS."""
+import asyncio
 import httpx
 from app.core.llm_settings import LLMSettings
 from app.core.weekly import ModelUnavailable
@@ -28,6 +29,13 @@ async def complete(config: LLMSettings,messages:list,schema:dict|None=None, *, m
     try:
         async with httpx.AsyncClient(timeout=180,trust_env=False) as client:
             response=await client.post(API_URL,headers={'Authorization':'Bearer '+key},json=body)
+            if response.status_code==429 and response.headers.get('x-ratelimit-remaining-requests')!='0':
+                try: delay=float(response.headers.get('retry-after','0'))
+                except ValueError:delay=0
+                if 0<delay<=45:
+                    await response.aclose()
+                    await asyncio.sleep(delay+0.5)
+                    response=await client.post(API_URL,headers={'Authorization':'Bearer '+key},json=body)
         if response.status_code in (401,403):raise ModelUnavailable('Groq отклонил ключ или доступ. Проверьте API Key в .env.')
         if response.status_code==429:raise ModelUnavailable('Groq сообщил об ограничении запросов или квоты. Повторите позже и проверьте лимиты аккаунта.')
         if response.status_code==400 and response.json().get('error',{}).get('code')=='json_validate_failed':

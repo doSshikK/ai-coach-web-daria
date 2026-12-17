@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 import hashlib
 import hmac
 import io
+import json
 from pathlib import Path
 import secrets
 import psycopg
@@ -25,6 +26,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.weekly import ModelUnavailable
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError
 from app.core.llm_settings import model_label
+from app.core.exercise_catalog import GOALS, LEVELS, PLACES, ACTIVITIES, EQUIPMENT, MOVEMENTS, CATALOG, BY_ID
+from app.core.training_profile import TrainingProfile
+from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
 from app.webapp import product_store as store
 from app.webapp.product_config import load_settings
 
@@ -96,6 +100,9 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(WEB_SETTINGS.allowe
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
+templates.env.globals.update(training_goals=GOALS,training_levels=LEVELS,training_places=PLACES,
+                            training_activities=ACTIVITIES,training_equipment=EQUIPMENT,training_movements=MOVEMENTS,
+                            exercise_catalog=CATALOG,exercise_by_id=BY_ID)
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
     for filename in ("product.css", "product.js", "theme.css", "theme.js")
@@ -237,7 +244,8 @@ class ActivationForm(Credentials):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=80)]
 
 
-class ProfileForm(BaseModel):
+class ProfileForm(TrainingProfile):
+    model_config = {'extra':'ignore'}
     name: FullName
     sport: Name
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
@@ -249,6 +257,12 @@ class ProfileForm(BaseModel):
     session_minutes: Minutes = 45
     ai_session_limit: Minutes | None = None
     min_rest_days: int = Field(default=0, ge=0, le=6)
+
+    def profile_data(self):
+        return {key:getattr(self,key) for key in TrainingProfile.model_fields} if self.primary_goal or self.level or self.place or self.limitations else {}
+
+    def sport_label(self):
+        return ACTIVITIES[self.activity] if self.profile_data() else self.sport
 
     @field_validator("ai_session_limit", mode="before")
     @classmethod
@@ -268,7 +282,9 @@ class WorkoutForm(BaseModel):
     day: date
     title: Title
     minutes: Minutes
-    instructions: Detail = ""
+    instructions: Annotated[str,StringConstraints(strip_whitespace=True,max_length=6000)] = ""
+    prescription_json: Annotated[str,StringConstraints(max_length=18000)] = ""
+    prescription_focus: Annotated[str,StringConstraints(max_length=160)] = ""
     recovery_title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
     recovery_minutes: Minutes | None = None
     recovery_instructions: Detail = ""
@@ -300,6 +316,7 @@ class JournalForm(BaseModel):
     notes: Detail = ""
     log_id: int | None = Field(default=None, ge=1)
     submission_key: Annotated[str, StringConstraints(min_length=16, max_length=80)] | None = None
+    exercise_results: Annotated[str,StringConstraints(max_length=10000)] = "[]"
 
     @field_validator("workout_id", "rpe", "log_id", "submission_key", mode="before")
     @classmethod
@@ -702,11 +719,11 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
         athlete_id = db.execute(
             """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit, coach_account_id,
                                     training_context, coach_method, sessions_per_week, session_minutes,
-                                    ai_session_limit, min_rest_days)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit, coach["id"],
+                                    ai_session_limit, min_rest_days, training_profile)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (form.name, form.sport_label(), form.goal, form.fatigue_limit, form.sleep_limit, coach["id"],
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes,
-             form.ai_session_limit, form.min_rest_days),
+             form.ai_session_limit, form.min_rest_days, Jsonb(form.profile_data())),
         ).fetchone()["id"]
     return redirect(profile_url(athlete_id), "profile")
 
@@ -720,18 +737,24 @@ def new_athlete(request: Request, account: Account):
 @app.post("/athletes/{athlete_id}/profile")
 def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB, account: Account):
     require(account, "coach")
-    athlete_for(db, account, athlete_id)
+    existing=athlete_for(db, account, athlete_id)
     with store.write(db, athlete_id):
         db.execute(
             """UPDATE athletes SET name = %s, sport = %s, goal = %s, fatigue_limit = %s, sleep_limit = %s,
                training_context = %s, coach_method = %s, sessions_per_week = %s, session_minutes = %s,
-               ai_session_limit = %s, min_rest_days = %s WHERE id = %s""",
-            (form.name, form.sport, form.goal, form.fatigue_limit, form.sleep_limit,
+               ai_session_limit = %s, min_rest_days = %s, training_profile = %s WHERE id = %s""",
+            (form.name, form.sport_label(), form.goal, form.fatigue_limit, form.sleep_limit,
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes,
-             form.ai_session_limit, form.min_rest_days, athlete_id),
+             form.ai_session_limit, form.min_rest_days, Jsonb(form.profile_data() or existing.get('training_profile',{})), athlete_id),
         )
         db.execute("UPDATE accounts SET name = %s WHERE athlete_id = %s", (form.name, athlete_id))
     return redirect(profile_url(athlete_id), "profile")
+
+
+@app.get('/exercises')
+def exercises_page(request: Request, account: Account):
+    require(account,'coach')
+    return render(request,'exercises.html',account=account)
 
 
 @app.post("/athletes/{athlete_id}/invite")
@@ -769,6 +792,13 @@ def athlete_page(
                "today": today.isoformat(), "history_start": (today - timedelta(days=30)).isoformat()}
     if tab == "overview":
         context["week"] = store.snapshot(db, athlete, today)
+        reports,_=store.journal_entries(db,athlete_id,today)
+        progress_values={}
+        for report in reports:
+            for entry in report.get('exercise_results',[]):
+                if entry['exercise_id'] in BY_ID:
+                    progress_values.setdefault(entry['exercise_id'],[]).append({**entry,'date':report['date'],'rpe':report['rpe']})
+        context['exercise_progress']=[dict(name=BY_ID[key]['name'],latest=rows[0],previous=rows[1] if len(rows)>1 else None) for key,rows in progress_values.items()]
         monday = today - timedelta(days=today.weekday())
         scheduled = store.training_week(db, athlete_id, monday)
         workouts = [item for entry in scheduled for item in entry["workouts"]]
@@ -900,16 +930,41 @@ def check_workout_date(day: date):
         raise HTTPException(422, "Выберите дату от сегодняшнего дня до года вперёд.")
 
 
+def workout_content(form, db, athlete):
+    if not form.prescription_json:
+        return form.minutes, form.instructions, {}
+    try:
+        exercises=json.loads(form.prescription_json)
+        if not isinstance(exercises,list) or not 3<=len(exercises)<=12:
+            raise ValueError('Укажите от 3 до 12 конкретных упражнений.')
+        week=store.snapshot(db,athlete,store.today())
+        profile=TrainingProfile.model_validate(week['training_profile'])
+        if profile.questions():
+            raise ValueError('Сначала заполните анкету спортсмена: цели, уровень, оборудование и ограничения.')
+        program=ProgramContent.model_validate(dict(title=form.title,focus=form.prescription_focus,
+                                                  exercises=exercises,reason='Программа отредактирована тренером.'))
+        value=materialize(program,week)
+        if form.recovery_minutes is not None and form.recovery_minutes>value['minutes']:
+            raise ValueError('Вариант восстановления не должен быть длиннее рассчитанной тренировки.')
+        return value['minutes'],value['instructions'],value['prescription']
+    except (ValueError,TypeError,KeyError) as error:
+        message = str(error) if isinstance(error,ValueError) and not hasattr(error,'errors') else 'Проверьте упражнения и параметры программы.'
+        raise HTTPException(422,message) from None
+
+
 @app.post("/athletes/{athlete_id}/workouts")
 def add_workout(athlete_id: int, form: Annotated[WorkoutForm, Form()], db: DB, account: Account):
     require(account, "coach")
-    athlete_for(db, account, athlete_id)
+    athlete = athlete_for(db, account, athlete_id)
     check_workout_date(form.day)
     with store.write(db, athlete_id):
+        minutes,instructions,prescription=workout_content(form,db,athlete)
         db.execute(
             """INSERT INTO workouts (date, title, minutes, instructions, recovery_title,
-                                     recovery_minutes, recovery_instructions, athlete_id)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", (*form.fields(), athlete_id),
+                                     recovery_minutes, recovery_instructions, athlete_id, prescription)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+             (form.day.isoformat(),form.title,minutes,instructions,form.recovery_title,form.recovery_minutes,
+              form.recovery_instructions,athlete_id,Jsonb(prescription)),
         )
     return redirect(profile_url(athlete_id, "plan"), "plan")
 
@@ -917,15 +972,17 @@ def add_workout(athlete_id: int, form: Annotated[WorkoutForm, Form()], db: DB, a
 @app.post("/athletes/{athlete_id}/workouts/{workout_id}")
 def update_workout(athlete_id: int, workout_id: int, form: Annotated[WorkoutForm, Form()], db: DB, account: Account):
     require(account, "coach")
-    athlete_for(db, account, athlete_id)
+    athlete = athlete_for(db, account, athlete_id)
     check_workout_date(form.day)
     with store.write(db, athlete_id):
+        minutes,instructions,prescription=workout_content(form,db,athlete)
         updated = db.execute(
             """UPDATE workouts SET date = %s, title = %s, minutes = %s, instructions = %s, recovery_title = %s,
-                                   recovery_minutes = %s, recovery_instructions = %s
+                                   recovery_minutes = %s, recovery_instructions = %s, prescription = %s
                WHERE athlete_id = %s AND id = %s AND date >= %s
                  AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
-            (*form.fields(), athlete_id, workout_id, store.today().isoformat()),
+            (form.day.isoformat(),form.title,minutes,instructions,form.recovery_title,form.recovery_minutes,
+             form.recovery_instructions,Jsonb(prescription),athlete_id,workout_id,store.today().isoformat()),
         ).rowcount
         if not updated:
             raise HTTPException(409, "Прошедшую тренировку или занятие с записью в журнале изменить нельзя.")
@@ -959,6 +1016,15 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
     athlete_for(db, account, athlete_id)
     check_log_date(form.day)
     title = form.title
+    try:
+        raw_results=json.loads(form.exercise_results)
+        if not isinstance(raw_results,list) or len(raw_results)>12:
+            raise ValueError()
+        exercise_results=[ExerciseResult.model_validate(value).model_dump() for value in raw_results]
+        if len({r['exercise_id'] for r in exercise_results})!=len(exercise_results):
+            raise ValueError()
+    except (ValueError,TypeError):
+        raise HTTPException(422,'Проверьте фактические подходы и объём упражнений.') from None
     with store.write(db, athlete_id):
         if form.log_id is not None:
             previous = db.execute("SELECT * FROM workout_logs WHERE id = %s AND athlete_id = %s FOR UPDATE",
@@ -970,27 +1036,34 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
                 raise HTTPException(409, "При редактировании нельзя менять привязку к тренировке. Создайте отдельную запись.")
         if form.workout_id is not None:
             workout = db.execute(
-                "SELECT title, date FROM workouts WHERE id = %s AND athlete_id = %s", (form.workout_id, athlete_id),
+                "SELECT title, date, prescription FROM workouts WHERE id = %s AND athlete_id = %s", (form.workout_id, athlete_id),
             ).fetchone()
             if workout is None:
                 raise HTTPException(404, "Тренировка не найдена в вашем плане.")
             if workout["date"] > store.today().isoformat():
                 raise HTTPException(422, "Запись можно добавить после наступления даты тренировки.")
             title = workout["title"]
+            allowed={r['exercise_id'] for r in workout['prescription'].get('exercises',[]) if r['phase']=='main'}
+            if any(r['exercise_id'] not in allowed for r in exercise_results):
+                raise HTTPException(422,'Результаты должны относиться к упражнениям выбранной тренировки.')
+        elif exercise_results:
+            raise HTTPException(422,'Выберите тренировку из плана для записи подходов.')
+        if form.status=='Пропущено' and exercise_results:
+            raise HTTPException(422,'У пропущенной тренировки не может быть выполненных подходов.')
         values = (form.day.isoformat(), title, form.status, None if form.status == "Пропущено" else form.rpe, form.notes)
         if form.log_id is not None:
-            db.execute("UPDATE workout_logs SET date = %s, title = %s, status = %s, rpe = %s, notes = %s WHERE id = %s AND athlete_id = %s",
-                       (*values, form.log_id, athlete_id))
+            db.execute("UPDATE workout_logs SET date = %s, title = %s, status = %s, rpe = %s, notes = %s, exercise_results = %s WHERE id = %s AND athlete_id = %s",
+                       (*values, Jsonb(exercise_results), form.log_id, athlete_id))
         else:
             if form.workout_id is not None and db.execute(
                 "SELECT 1 FROM workout_logs WHERE athlete_id = %s AND workout_id = %s", (athlete_id, form.workout_id),
             ).fetchone():
                 return redirect(profile_url(athlete_id, "journal") + f"&planned={form.workout_id}#log-workout", "existing_log")
             db.execute(
-                """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe, notes, submission_key)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe, notes, submission_key, exercise_results)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (athlete_id, submission_key) WHERE submission_key IS NOT NULL DO NOTHING""",
-                (athlete_id, form.workout_id, *values, form.submission_key),
+                (athlete_id, form.workout_id, *values, form.submission_key, Jsonb(exercise_results)),
             )
     return redirect(profile_url(athlete_id, "journal"), "journal")
 
@@ -1085,19 +1158,19 @@ def review_analysis(
                     raise HTTPException(409, "В расписании уже есть занятия. Сначала обновите черновик.")
                 for session in result["draft_sessions"]:
                     db.execute(
-                        """INSERT INTO workouts (athlete_id, date, title, minutes, instructions)
-                           VALUES (%s, %s, %s, %s, %s)""",
-                        (athlete_id, session["date"], session["title"], session["minutes"], session["instructions"]),
+                        """INSERT INTO workouts (athlete_id, date, title, minutes, instructions, prescription)
+                           VALUES (%s, %s, %s, %s, %s, %s)""",
+                        (athlete_id, session["date"], session["title"], session["minutes"], session["instructions"], Jsonb(session.get('prescription',{}))),
                     )
             for adjustment in result["draft_adjustments"]:
                 if "title" in adjustment:
                     updated = db.execute(
                         """UPDATE workouts SET title = %s, minutes = %s, instructions = %s,
-                           recovery_title = '', recovery_minutes = NULL, recovery_instructions = ''
+                           recovery_title = '', recovery_minutes = NULL, recovery_instructions = '', prescription = %s
                            WHERE id = %s AND athlete_id = %s AND date > %s
                            AND NOT EXISTS (SELECT 1 FROM workout_logs WHERE workout_id = workouts.id)""",
                         (adjustment["title"], adjustment["minutes"], adjustment["instructions"],
-                         adjustment["session_id"], athlete_id, end.isoformat()),
+                         Jsonb(adjustment.get('prescription',{})),adjustment["session_id"], athlete_id, end.isoformat()),
                     ).rowcount
                     if updated != 1:
                         raise HTTPException(409, "Тренировка изменилась. Запустите новый анализ.")

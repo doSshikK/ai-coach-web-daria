@@ -10,6 +10,7 @@ import pytest
 
 from app.core import coach_agent
 from app.core.coach_agent import Assessment, Observation, Adjustment, Session, WeekPlan, Block
+from program_fixtures import PROFILE, Assessment, Adjustment, Session, WeekPlan
 from app.webapp import product
 from app.webapp import product_store as store
 
@@ -50,6 +51,7 @@ def signed_in(tmp_path, monkeypatch):
         assert setup.status_code == 200 and "Спортсмены" in setup.text
         assert "HttpOnly" in setup.history[0].headers["set-cookie"]
         created = coach.post("/athletes", data={
+            **PROFILE,
             "name": "Тестовый спортсмен", "sport": "Бег", "goal": "Подготовка к 10 км",
             "training_context": "Взрослый бегун, полгода тренировок, ограничений нет.",
             "coach_method": "Чередовать бег и восстановление. Без повышения длительности.",
@@ -109,7 +111,7 @@ def test_coach_approval_is_the_only_way_to_replace_a_workout(signed_in, monkeypa
     approved = coach.post(f"{profile}/analyses/2/review", data={"review": "approved"})
     assert approved.status_code == 200 and "Подтверждён" in approved.text
     plan = athlete.get(f"{profile}?tab=plan").text
-    assert "Лёгкая ходьба" in plan and "Спокойный темп" in plan and "Интервалы" not in plan
+    assert "Лёгкая ходьба" in plan and "Спокойная ходьба" in plan and "Интервалы" not in plan
     assert coach.post(f"{profile}/analyses/2/review", data={"review": "approved"}).status_code == 200
     assert model.await_count == 2
 
@@ -267,7 +269,7 @@ def test_generated_week_requires_review_and_is_applied_once(signed_in, monkeypat
     monkeypatch.setattr(coach_agent, "request_draft", model)
     draft = coach.post(f"{profile}/analysis", data={"mode": "plan"})
     assert draft.status_code == 200 and "Утвердить неделю" in draft.text
-    assert "Бег с ходьбой 1" in draft.text and "Разминка · 5 мин" in draft.text
+    assert "Бег с ходьбой 1" in draft.text and "Разминка · около 5.0 мин" in draft.text
     assert "Бег с ходьбой" not in athlete.get(f"{profile}?tab=plan").text
     assert athlete.post(f"{profile}/analysis", data={"mode": "plan"}).status_code == 403
     assert athlete.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 403
@@ -277,7 +279,7 @@ def test_generated_week_requires_review_and_is_applied_once(signed_in, monkeypat
         sessions = db.execute("SELECT date, title, minutes FROM workouts WHERE athlete_id = 1 ORDER BY date").fetchall()
         assert len(sessions) == 3 and all(row["minutes"] == 25 for row in sessions)
     plan = athlete.get(f"{profile}?tab=plan").text
-    assert "Бег с ходьбой 1" in plan and "Основная часть · 15 мин" in plan
+    assert "Бег с ходьбой 1" in plan and "Основная часть · около 15.0 мин" in plan
     again = coach.post(f"{profile}/analysis", data={"mode": "plan"})
     assert "План на неделю уже существует" in again.text
     assert model.await_count == 1

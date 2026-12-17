@@ -49,6 +49,22 @@ async def test_json_generation_error_is_distinct_from_configuration_error(monkey
         await api.complete(LLMSettings('groq','openai/gpt-oss-20b',KEY),[],{'type':'object'})
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('remaining,delay,expected_calls', [('12','2',2),('0','2',1),('12','60',1)])
+async def test_rate_limit_retry_is_bounded_and_respects_daily_quota(monkeypatch,remaining,delay,expected_calls):
+    calls=[]
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(429,headers={'retry-after':delay,'x-ratelimit-remaining-requests':remaining})
+    real=httpx.AsyncClient
+    monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(respond),**kwargs))
+    sleep=AsyncMock();monkeypatch.setattr(api.asyncio,'sleep',sleep)
+    with pytest.raises(ModelUnavailable,match='ограничении запросов'):
+        await api.complete(LLMSettings('groq','openai/gpt-oss-20b',KEY),[])
+    assert len(calls)==expected_calls
+    assert sleep.await_count==expected_calls-1
+
+
 def test_wizard_stores_secret_without_echoing_it(tmp_path,monkeypatch):
     target=tmp_path/'.env';target.write_text('UNRELATED=kept\n')
     monkeypatch.setattr(llm_settings,'ENV_PATH',target)

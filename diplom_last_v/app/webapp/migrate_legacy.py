@@ -11,7 +11,7 @@ from app.webapp import product_store as store
 
 TABLES=('athletes','accounts','access_sessions','workouts','workout_logs','checkins','analyses')
 DEFAULTS={'training_context':'','coach_method':'','sessions_per_week':3,'session_minutes':45,
-          'ai_session_limit':None,'min_rest_days':0}
+          'ai_session_limit':None,'min_rest_days':0,'training_profile':{}}
 
 
 def canonical(rows):
@@ -41,6 +41,9 @@ def migrate(source: Path) -> dict:
         analysis['result']=json.loads(analysis['result'])
     for entry in records['workout_logs']:
         entry.setdefault('submission_key',None)
+        entry.setdefault('exercise_results',[])
+    for workout in records['workouts']:
+        workout.setdefault('prescription',{})
     counts={table:len(rows) for table,rows in records.items()}
     store.initialize()
     with store.connection() as db, store.write(db):
@@ -53,7 +56,7 @@ def migrate(source: Path) -> dict:
         db.execute('SET CONSTRAINTS ALL DEFERRED')
         for table,rows in records.items():
             for row in rows:
-                values=[Jsonb(value) if key=='result' else value for key,value in row.items()]
+                values=[Jsonb(value) if key in ('result','training_profile','prescription','exercise_results') else value for key,value in row.items()]
                 statement=sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(
                     sql.Identifier(table),sql.SQL(',').join(map(sql.Identifier,row)),
                     sql.SQL(',').join(sql.Placeholder() for _ in row),

@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from app.core import coach_agent
 from app.core.coach_agent import Assessment, Adjustment, Block, Observation
+from program_fixtures import Assessment, Adjustment
 from app.webapp import product_store as store
 from test_web_product import signed_in
 

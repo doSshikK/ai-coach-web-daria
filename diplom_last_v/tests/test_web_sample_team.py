@@ -80,3 +80,25 @@ def test_import_refuses_wrong_owner_or_existing_login(config, monkeypatch, mode)
         assert db.execute("SELECT count(*) AS n FROM athletes").fetchone()["n"] == 0
         if mode == "taken-login":
             assert db.execute("SELECT password_hash FROM accounts WHERE login='test-olga'").fetchone()["password_hash"] == "keep-me"
+
+
+def test_program_upgrade_keeps_user_edits_history_accounts_and_method(config,monkeypatch):
+    from app.webapp import sample_program_upgrade
+    store.initialize()
+    with store.connection() as db:
+        db.execute("UPDATE athletes SET goal='Моя отредактированная цель' WHERE name LIKE 'Дмитриева%'")
+        db.execute("UPDATE workouts SET instructions='Своя программа тренера' WHERE id=(SELECT min(w.id) FROM workouts w JOIN athletes a ON a.id=w.athlete_id WHERE a.name LIKE 'Петров%' AND w.date>'2026-12-17')")
+    monkeypatch.setenv(sample_program_upgrade.SETTING,json.dumps(dict(coach_id=2,coach_login='owner-test',base_date='2026-12-17')))
+    store.initialize()
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) AS n FROM athletes WHERE training_profile<>'{}'").fetchone()['n']==9
+        assert db.execute("SELECT goal FROM athletes WHERE name LIKE 'Дмитриева%'").fetchone()['goal']=='Моя отредактированная цель'
+        assert db.execute("SELECT count(*) AS n FROM workouts WHERE prescription<>'{}'").fetchone()['n']==15
+        assert db.execute("SELECT count(*) AS n FROM workouts WHERE instructions='Своя программа тренера'").fetchone()['n']==1
+        for table,count in [('athletes',10),('workouts',70),('workout_logs',54),('checkins',140)]:
+            assert db.execute(f'SELECT count(*) AS n FROM {table}').fetchone()['n']==count
+        assert db.execute('SELECT coach_method FROM accounts WHERE id=2').fetchone()['coach_method']=='Сохранённая методика'
+        db.execute("UPDATE athletes SET goal='Ещё одно изменение' WHERE name LIKE 'Соколова%'")
+    store.initialize()
+    with store.connection() as db:
+        assert db.execute("SELECT goal FROM athletes WHERE name LIKE 'Соколова%'").fetchone()['goal']=='Ещё одно изменение'
