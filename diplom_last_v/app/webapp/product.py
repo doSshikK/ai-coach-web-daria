@@ -26,11 +26,13 @@ from app.core.weekly import ModelUnavailable
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError
 from app.core.llm_settings import model_label
 from app.webapp import product_store as store
+from app.webapp.product_config import load_settings
 
 HERE = Path(__file__).parent
 COOKIE = "aicoach_session"
 CSRF_COOKIE = "aicoach_csrf"
-CSRF_SECRET = secrets.token_bytes(32)
+WEB_SETTINGS = load_settings()
+CSRF_SECRET = WEB_SETTINGS.csrf_secret
 SESSION_AGE = 7 * 24 * 60 * 60
 INVITE_AGE = 24 * 60 * 60
 MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
@@ -89,7 +91,7 @@ app = FastAPI(
     title="AI Coach", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
     dependencies=[Depends(check_csrf)],
 )
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(WEB_SETTINGS.allowed_hosts))
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
@@ -394,7 +396,7 @@ def sign_in(request: Request, db: psycopg.Connection, account_id: int, notice: s
     response = redirect("/", notice)
     response.set_cookie(
         COOKIE, token, max_age=SESSION_AGE, httponly=True, samesite="strict",
-        secure=request.url.scheme == "https",
+        secure=WEB_SETTINGS.production or request.url.scheme == "https",
     )
     return response
 
@@ -411,7 +413,7 @@ async def browser_protection(request: Request, call_next):
     if not token and not request.url.path.startswith("/static/"):
         response.set_cookie(
             CSRF_COOKIE, request.state.csrf, httponly=True, samesite="strict",
-            secure=request.url.scheme == "https",
+            secure=WEB_SETTINGS.production or request.url.scheme == "https",
         )
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"

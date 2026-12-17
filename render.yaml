@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: ai-coach-daria
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: web-version
+    rootDir: diplom_last_v
+    buildCommand: pip install --require-hashes -r requirements-web.lock
+    startCommand: python -m uvicorn app.webapp.product:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /health/ready
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: AI_COACH_ENV
+        value: production
+      - key: AI_COACH_CSRF_SECRET
+        generateValue: true
+      - key: AI_COACH_DATABASE_URL
+        fromDatabase:
+          name: ai-coach-postgres
+          property: connectionString
+      - key: AI_COACH_TIMEZONE
+        value: Asia/Yekaterinburg
+      - key: AI_COACH_LLM_PROVIDER
+        value: groq
+      - key: AI_COACH_GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_API_KEY
+        sync: false
+
+databases:
+  - name: ai-coach-postgres
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "18"
+    databaseName: ai_coach_web
+    user: ai_coach_app
+    ipAllowList: []

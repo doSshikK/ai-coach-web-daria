@@ -4,3 +4,11 @@
 /readiness-result*.json
 /.env.lock
 /.env-*
+
+# Local databases, backups and private hosting credentials.
+*.dump
+*.sqlite*
+*.env
+!/.env.example
+/backups/
+/.hosting/
