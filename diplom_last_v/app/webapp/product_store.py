@@ -153,6 +153,8 @@ def initialize() -> None:
         db.execute(SCHEMA)
         from app.webapp.product_bootstrap import import_owner
         import_owner(db)
+        from app.webapp.sample_team import import_team
+        import_team(db)
 
 
 @contextmanager
