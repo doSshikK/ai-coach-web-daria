@@ -32,7 +32,11 @@ REVIEW_EXERCISES = frozenset({
 
 def symptom_text(value: str) -> str:
     text = value.casefold().replace('ё', 'е').strip()
-    return re.sub(r'\b(?:без боли|боли нет|болей нет|не болит|не болят)\b', '', text)
+    return re.sub(
+        r'\b(?:без (?:боли|травм)|(?:боли|болей|травм|головокружени\w*|онемени\w*) (?:нет|не было)|'
+        r'нет (?:боли(?: в груди)?|травм|головокружени\w*|онемени\w*)|не болит|не болят)\b',
+        '', text,
+    )
 
 
 def assess_health(week: dict) -> dict | None:

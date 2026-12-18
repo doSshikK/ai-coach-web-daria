@@ -228,7 +228,7 @@ async def test_profile_complaint_and_impossible_explicit_schedule_return_explana
     assert not complaint['draft_sessions']
     assert any('2 из 3 занятий' in question for question in complaint['questions'])
 
-    detailed_week['training_profile']['limitations'] = 'Боли нет'
+    detailed_week['training_profile']['limitations'] = 'Боли нет, травм не было'
     conflict = await agent.build_report(detailed_week, 'plan')
     assert conflict['status'] == 'needs_input' and conflict['missing_fields'] == ['schedule']
     assert 'Пн, Ср, Пт' in conflict['questions'][0]

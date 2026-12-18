@@ -658,7 +658,7 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
 def reserve_allowed(week: dict) -> bool:
     profile = week.get('training_profile', {})
     limitations = profile.get('limitations', '').casefold().replace('ё', 'е').strip().strip('.!')
-    if limitations not in NO_LIMITATIONS:
+    if limitations not in NO_LIMITATIONS and (not limitations or symptom_text(limitations).strip('.,! -')):
         return False
     notes = ' '.join([week.get('training_context', ''), week.get('request_notes', ''),
                       *(item.get('notes', '') for item in week['training_log'])])
