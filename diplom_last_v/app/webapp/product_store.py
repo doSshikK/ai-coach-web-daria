@@ -14,6 +14,7 @@ from dotenv import dotenv_values
 from zoneinfo import ZoneInfo
 
 from app.core.metrics import training_load, wellness_score
+from app.core.training_profile import BODY_CIRCUMFERENCES
 
 ENV_PATH = Path(__file__).resolve().parents[3] / ".env"
 
@@ -353,7 +354,8 @@ INTAKE_FIELDS = ('name', 'sport', 'goal', 'training_profile', 'training_context'
 
 def record_intake_change(db, previous, account_role):
     current = db.execute("SELECT * FROM athletes WHERE id = %s", (previous["id"],)).fetchone()
-    before = {key: previous[key] for key in INTAKE_FIELDS}
+    before = {key: previous.get(key) for key in INTAKE_FIELDS}
+    before['training_profile'] = previous.get('training_profile', {})
     after = {key: current[key] for key in INTAKE_FIELDS}
     if before != after:
         db.execute(
@@ -361,6 +363,42 @@ def record_intake_change(db, previous, account_role):
                VALUES (%s, %s, %s, %s, %s)""",
             (previous["id"], account_role, int(time.time()), Jsonb(before), Jsonb(after)),
         )
+
+
+def measurement_progress(db, athlete):
+    labels = {'weight_kg': 'Вес', **BODY_CIRCUMFERENCES}
+    values_by_day = {key: {} for key in labels}
+    versions = db.execute(
+        """SELECT saved_at, previous->'training_profile' AS previous, current->'training_profile' AS current
+           FROM athlete_intake_versions WHERE athlete_id = %s ORDER BY id""", (athlete['id'],),
+    )
+    tz = timezone()
+    for version in versions:
+        before, after = version['previous'] or {}, version['current'] or {}
+        day = datetime.fromtimestamp(version['saved_at'], tz).date()
+        for key in labels:
+            value = after.get(key)
+            if isinstance(value, (int, float)) and value != before.get(key):
+                values_by_day[key][day] = value
+    progress = []
+    for key, label in labels.items():
+        current = athlete['training_profile'].get(key)
+        entries = sorted(values_by_day[key].items())
+        if not entries and current is None:
+            continue
+        points = []
+        if len(entries) > 1:
+            low, high = min(values_by_day[key].values()), max(values_by_day[key].values())
+            first_day, last_day = entries[0][0], entries[-1][0]
+            for day, value in entries:
+                x = 12 + 296 * (day - first_day).days / (last_day - first_day).days
+                y = 52 - (value - low) * 40 / (high - low) if high > low else 32
+                points.append({'x': round(x, 2), 'y': round(y, 2)})
+        progress.append({'label': label, 'unit': 'кг' if key == 'weight_kg' else 'см',
+                         'value': entries[-1][1] if entries else current, 'points': points,
+                         'entries': [(day.isoformat(), value) for day, value in reversed(entries)],
+                         'change': entries[-1][1] - entries[0][1] if points else None})
+    return progress
 
 
 def fingerprint(week: dict) -> str:

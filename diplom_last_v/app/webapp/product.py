@@ -836,6 +836,7 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
 @app.post("/athletes")
 def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
     coach = require(account, "coach")
+    profile = form.profile_data()
     with store.write(db):
         athlete_id = db.execute(
             """INSERT INTO athletes (name, sport, goal, fatigue_limit, sleep_limit, coach_account_id,
@@ -844,8 +845,10 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
             (form.name, form.sport_label(), form.goal, form.fatigue_limit, form.sleep_limit, coach["id"],
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes,
-             form.ai_session_limit, form.min_rest_days, Jsonb(form.profile_data())),
+             form.ai_session_limit, form.min_rest_days, Jsonb(profile)),
         ).fetchone()["id"]
+        if any(profile.get(key) is not None for key in ('weight_kg', *BODY_CIRCUMFERENCES)):
+            store.record_intake_change(db, {'id': athlete_id}, coach['role'])
     return redirect(profile_url(athlete_id), "profile")
 
 
@@ -981,6 +984,7 @@ def athlete_page(
         context["intake_ready"] = not profile.questions()
     if tab == "overview":
         context["week"] = store.snapshot(db, athlete, today)
+        context['measurement_progress'] = store.measurement_progress(db, athlete)
         if coach:
             context['intake_history'] = db.execute(
                 """SELECT changed_by, saved_at, previous, current FROM athlete_intake_versions
@@ -990,9 +994,17 @@ def athlete_page(
         progress_values={}
         for report in reports:
             for entry in report.get('exercise_results',[]):
-                if entry['exercise_id'] in BY_ID:
+                if entry['exercise_id'] in BY_ID and entry['completed_sets'] > 0:
                     progress_values.setdefault(entry['exercise_id'],[]).append({**entry,'date':report['date'],'rpe':report['rpe']})
-        context['exercise_progress']=[dict(name=BY_ID[key]['name'],latest=rows[0],previous=rows[1] if len(rows)>1 else None) for key,rows in progress_values.items()]
+        context['exercise_progress'] = []
+        for key, rows in progress_values.items():
+            best = {}
+            for field, unit in (('weight_kg', 'кг'), ('repetitions', 'повт.'), ('work_seconds', 'сек'), ('distance_m', 'м')):
+                maximum = max((row.get(field) or 0 for row in rows), default=0)
+                if maximum:
+                    best[unit] = maximum
+            context['exercise_progress'].append(dict(name=BY_ID[key]['name'], latest=rows[0],
+                                                     previous=rows[1] if len(rows) > 1 else None, best=best))
         monday = today - timedelta(days=today.weekday())
         scheduled = store.training_week(db, athlete_id, monday)
         workouts = [item for entry in scheduled for item in entry["workouts"]]

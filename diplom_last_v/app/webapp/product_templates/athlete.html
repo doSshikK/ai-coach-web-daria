@@ -60,7 +60,47 @@
 <section class="panel personal-assistant"><span class="assistant-orb">{{ icon('spark') }}</span><div><h2>План с ИИ</h2><a class="button primary" href="?tab=analysis">{{ icon('spark') }} Открыть ИИ-анализ</a></div></section>
 {% endif %}
 </div>
-<section class="panel exercise-progress"><h2>Прогресс по упражнениям</h2>{% if exercise_progress %}<div class="program-table-wrap"><table class="program-table"><thead><tr><th>Упражнение</th><th>Последний результат</th><th>Предыдущий</th></tr></thead><tbody>{% for entry in exercise_progress %}<tr><td>{{ entry.name }}</td>{% for result in [entry.latest,entry.previous] %}<td data-label="{{ 'Последний результат' if loop.first else 'Предыдущий' }}">{% if result %}{{ result.date|day }} · {{ result.completed_sets }} подх.{% if result.get('repetitions') is not none %} × {{ result.repetitions }} повт.{% endif %}{% if result.get('weight_kg') is not none %} · {{ result.weight_kg }} кг{% endif %}{% if result.get('distance_m') is not none %} × {{ result.distance_m }} м{% endif %}{% if result.get('work_seconds') is not none %} × {{ result.work_seconds }} сек{% endif %} · RPE {{ result.rpe }}{% else %}Нужен ещё один сопоставимый отчёт{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% else %}<p class="help">Пока нет отчётов по упражнениям.</p>{% endif %}</section>
+{% if measurement_progress %}
+<details class="panel exercise-progress" id="measurements">
+  <summary>Динамика веса и обхватов</summary>
+  <div class="measurement-grid">
+    {% for metric in measurement_progress %}
+    <section class="measurement-item">
+      <h3>{{ metric.label }}</h3>
+      <p><strong>{{ '%g'|format(metric.value)|replace('.', ',') }} {{ metric.unit }}</strong>{% if metric.change is not none %} <span>· {{ '%+.2f'|format(metric.change)|replace('.', ',') }} {{ metric.unit }} с первого замера</span>{% endif %}</p>
+      {% if metric.points %}
+      <svg class="measurement-chart" viewBox="0 0 320 64" aria-hidden="true">
+        <polyline points="{% for point in metric.points %}{{ point.x }},{{ point.y }} {% endfor %}"></polyline>
+        {% for point in metric.points %}<circle cx="{{ point.x }}" cy="{{ point.y }}" r="3"/>{% endfor %}
+      </svg>
+      {% endif %}
+      {% if metric.entries %}
+      <details class="measurement-values">
+        <summary>Замеры по датам</summary>
+        <ul>{% for day, value in metric.entries %}<li><time datetime="{{ day }}">{{ day|day }} {{ day[:4] }}</time><span>{{ '%g'|format(value)|replace('.', ',') }} {{ metric.unit }}</span></li>{% endfor %}</ul>
+      </details>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
+<section class="panel exercise-progress">
+  <h2>Прогресс по упражнениям</h2>
+  {% if exercise_progress %}
+  <div class="program-table-wrap"><table class="program-table">
+    <thead><tr><th>Упражнение</th><th>Последний результат</th><th>Предыдущий</th><th>Лучшее за 30 дней</th></tr></thead>
+    <tbody>{% for entry in exercise_progress %}
+    <tr><td>{{ entry.name }}</td>
+      {% for result in [entry.latest,entry.previous] %}
+      <td data-label="{{ 'Последний результат' if loop.first else 'Предыдущий' }}">{% if result %}{{ result.date|day }} · {{ result.completed_sets }} подх.{% if result.get('repetitions') is not none %} × {{ result.repetitions }} повт.{% endif %}{% if result.get('weight_kg') is not none %} · {{ result.weight_kg }} кг{% endif %}{% if result.get('distance_m') is not none %} × {{ result.distance_m }} м{% endif %}{% if result.get('work_seconds') is not none %} × {{ result.work_seconds }} сек{% endif %} · RPE {{ result.rpe }}{% else %}—{% endif %}</td>
+      {% endfor %}
+      <td data-label="Лучшее за 30 дней">{% for unit, value in entry.best.items() %}{{ '%g'|format(value)|replace('.', ',') }} {{ unit }}{{ ' · ' if not loop.last else '' }}{% else %}—{% endfor %}</td>
+    </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="help">Пока нет отчётов по упражнениям.</p>{% endif %}
+</section>
 {% if coach %}
 <details class="panel profile-settings" id="profile-settings"{% if not intake_ready %} open{% endif %}>
   <summary>{{ icon('settings') }} Анкета спортсмена {{ icon('chevron') }}</summary>

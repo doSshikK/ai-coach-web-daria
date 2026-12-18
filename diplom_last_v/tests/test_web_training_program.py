@@ -64,6 +64,7 @@ def test_actual_exercise_results_are_owned_and_reach_progress_and_generator(sign
     assert page.status_code==200
     overview=coach.get(path)
     assert overview.context['exercise_progress'][0]['name']=='Ягодичный мост на полу'
+    assert overview.context['exercise_progress'][0]['best'] == {'повт.': 10}
     with store.connection() as db:
         week=store.snapshot(db,db.execute('SELECT * FROM athletes WHERE id=1').fetchone(),today)
         assert week['training_log'][-1]['exercise_results'][0]['repetitions']==10
@@ -78,6 +79,25 @@ def test_actual_exercise_results_are_owned_and_reach_progress_and_generator(sign
     bad=json.dumps([dict(exercise_id='hip_thrust',completed_sets=3,repetitions=10)])
     assert athlete.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=bad)).status_code==422
     assert coach.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=result)).status_code==403
+
+
+def test_measurement_progress_uses_saved_days_without_duplicating_changes_to_other_fields(signed_in):
+    coach, athlete, path, today = signed_in
+    form = {'goal': 'Улучшить общую подготовку', 'level': 'beginner', 'place': 'home',
+            'weight_kg': '63,5', 'waist_cm': '72'}
+    assert athlete.post(path + '/intake', data=form).status_code == 200
+    with store.connection() as db:
+        db.execute("UPDATE athlete_intake_versions SET saved_at = saved_at - 86400 WHERE athlete_id = 1")
+    assert athlete.post(path + '/intake', data={**form, 'weight_kg': '64'}).status_code == 200
+    assert athlete.post(path + '/intake', data={**form, 'weight_kg': '64', 'preferences': 'Утром'}).status_code == 200
+
+    for browser in (coach, athlete):
+        overview = browser.get(path)
+        assert overview.status_code == 200 and 'Динамика веса и обхватов' in overview.text
+        weight, waist = overview.context['measurement_progress']
+        assert weight['entries'] == [(str(today), 64), (str(today - timedelta(days=1)), 63.5)]
+        assert weight['change'] == 0.5 and len(weight['points']) == 2
+        assert len(waist['entries']) == 1 and not waist['points']
 
 
 def test_equipment_and_missing_profile_cannot_be_bypassed_by_constructor(signed_in):
