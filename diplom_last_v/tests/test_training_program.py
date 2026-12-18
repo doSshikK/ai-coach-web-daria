@@ -134,3 +134,64 @@ def test_swim_progression_cannot_exceed_known_continuous_distance(detailed_week)
         dict(exercise_id='crawl',completed_sets=4,distance_m=100)]) for day in ('2026-12-12','2026-12-15')]
     result=progression(detailed_week,entry('crawl','main',sets=4,meters=100,rest=30))
     assert result['ready'] and 'Сохранить длину' in result['next_step']
+
+
+def test_general_distance_metrics_support_any_reference_distance(detailed_week):
+    profile=TrainingProfile(primary_goal='endurance',activity='swimming',level='beginner',place='pool',
+        limitations='Нет.',pace_distance_m=200,pace_seconds=300,continuous_distance_m=100,distance_step_m=25)
+    assert not profile.questions()
+    detailed_week['training_profile']=profile.model_dump()
+    program=ProgramContent(title='Ровные отрезки',focus='Удержать ритм.',reason='Исходные показатели.',exercises=[
+        entry('easy_swim','warmup',sets=2,meters=50,rest=30),entry('crawl','main',sets=6,meters=50,rest=30),
+        entry('easy_swim','cooldown',sets=2,meters=50,rest=30)])
+    value=materialize(program,detailed_week)
+    assert value['prescription']['estimated_seconds']==1050
+    assert value['prescription']['phase_minutes']=={'warmup':3,'main':11,'cooldown':4}
+    assert value['minutes']==18
+
+
+def test_free_equipment_is_retained_and_controls_available_exercises():
+    from app.core.exercise_catalog import eligible
+    p=TrainingProfile(primary_goal='other',primary_goal_text='Подготовиться к походу с рюкзаком.',place='home',
+        equipment_description='Гиря 8 кг, коврик и TRX. Гантелей нет.',level='beginner',limitations='Нет.')
+    allowed={e['id'] for e in eligible(p.model_dump())}
+    assert {'kb_deadlift','suspension_row'}<=allowed
+    assert 'hip_thrust' not in allowed and 'db_rdl' not in allowed
+    assert p.equipment_description=='Гиря 8 кг, коврик и TRX. Гантелей нет.'
+    assert not p.questions()
+    roundtrip=TrainingProfile.model_validate(p.model_dump())
+    assert roundtrip.equipment==p.equipment
+
+
+def test_standard_gym_and_explicit_restrictions_use_different_equipment():
+    from app.core.exercise_catalog import eligible
+    gym=TrainingProfile(place='gym')
+    assert 'hip_thrust' in {e['id'] for e in eligible(gym.model_dump())}
+    limited=TrainingProfile(place='gym',equipment_description='Только коврик. Нет гантелей и тренажёров.')
+    assert 'hip_thrust' not in {e['id'] for e in eligible(limited.model_dump())}
+    missing=TrainingProfile(place='gym',equipment_description='Гантелей нет.')
+    available={e['id'] for e in eligible(missing.model_dump())}
+    assert 'hip_thrust' not in available and 'cable_row' in available
+    legacy=TrainingProfile(equipment=['dumbbells','bench'])
+    assert TrainingProfile.model_validate(legacy.model_dump()).equipment==legacy.equipment
+
+
+@pytest.mark.asyncio
+async def test_custom_profile_fields_reach_generation_and_method_review(detailed_week,concrete,monkeypatch):
+    import json
+    detailed_week['training_profile']=TrainingProfile(primary_goal='other',primary_goal_text='Подготовка к походу.',
+        additional_goals_text='Увереннее держать равновесие.',activity='other',activity_description='ОФП для походов',
+        place='gym',level='beginner',limitations='Нет.',equipment_description='Гиря, резинки.').model_dump()
+    called=AsyncMock(return_value=None);monkeypatch.setattr(agent,'request_json',called)
+    await agent.request_draft(detailed_week,'plan')
+    messages=called.await_args.args[1]
+    context=json.loads(messages[1]['content'])
+    assert context['goals']['other']=='Подготовка к походу.'
+    assert context['training_profile']['additional_goals_text']=='Увереннее держать равновесие.'
+    assert context['training_profile']['equipment_description']=='Гиря, резинки.'
+    assert 'kettlebell' in context['training_profile']['equipment']
+    assert 'dumbbells' not in context['training_profile']['equipment']
+    result=materialize(concrete,detailed_week)
+    await agent.review_method(detailed_week,dict(summary='Подготовка',signals=[],draft_sessions=[result],draft_adjustments=[]))
+    review_context=json.loads(called.await_args.args[1][1]['content'])
+    assert review_context['training_profile']['primary_goal_text']=='Подготовка к походу.'

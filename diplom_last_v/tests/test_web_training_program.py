@@ -137,3 +137,42 @@ def test_export_preserves_zero_values_and_decimal_weights(signed_in):
     rows=list(csv.DictReader(io.StringIO(coach.get('/settings/journal.csv').content.decode('utf-8-sig')),delimiter=';'))
     facts=[row for row in rows if row['Тип']=='Упражнение']
     assert [(row['Подходы'],row['Повторения за подход'],row['Вес, кг']) for row in facts]==[('0','0','10,5'),('2','6','0,0')]
+
+
+def test_custom_goal_equipment_and_direction_survive_profile_save(signed_in):
+    coach,_,path,today=signed_in
+    response=coach.post(path+'/profile',data=dict(name='Тестовый спортсмен',sport='ОФП',primary_goal='other',
+        primary_goal_text='Подготовиться к походу с рюкзаком.',goal='',additional_goals_text='Улучшить равновесие.',
+        activity='other',activity_description='ОФП для походов',place='home',level='beginner',
+        equipment_description='Гиря 8 кг, коврик, резинки.',limitations='Нет со слов спортсмена.',session_minutes=40))
+    assert response.status_code==200
+    with store.connection() as db:
+        person=db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        assert person['goal']=='Подготовиться к походу с рюкзаком.'
+        assert person['sport']=='ОФП для походов'
+        assert person['training_profile']['equipment_description']=='Гиря 8 кг, коврик, резинки.'
+        assert set(person['training_profile']['equipment'])=={'kettlebell','bands'}
+        assert person['ai_session_limit'] is None
+        assert store.snapshot(db,person,today)['hard_limits']['max_session_minutes']==40
+    edit=coach.get(path)
+    assert 'Подготовиться к походу с рюкзаком.' in edit.text
+    assert 'Возможности для плавания' not in edit.text and 'Лимит длительности для ИИ' not in edit.text
+    assert 'name="swim_pace_seconds_100m"' not in edit.text and 'name="ai_session_limit"' not in edit.text
+    invalid=coach.post(path+'/profile',data=dict(name='Тестовый спортсмен',sport='ОФП',primary_goal='other',goal=''))
+    assert invalid.status_code==422 and 'Опишите свою основную цель' in invalid.text
+
+
+def test_form_merges_old_duration_limit_and_rounds_previously_saved_phase_minutes(signed_in):
+    coach,_,path,today=signed_in
+    complete_profile(coach,path);assert save_program(coach,path,today).status_code==200
+    with store.connection() as db:
+        db.execute('UPDATE athletes SET ai_session_limit=20 WHERE id=1')
+        saved=db.execute('SELECT prescription FROM workouts WHERE id=2').fetchone()['prescription']
+        saved['phase_minutes']['warmup']=5.8
+        saved['phase_minutes']['main']=13.6
+        db.execute('UPDATE workouts SET prescription=%s WHERE id=2',(Jsonb(saved),))
+    page=coach.get(path+'?tab=plan')
+    assert 'около 6 мин' in page.text and 'около 14 мин' in page.text
+    assert 'около 5.8' not in page.text and 'около 13.6' not in page.text
+    overview=coach.get(path)
+    assert 'name="session_minutes" min="1" max="600" required value="20"' in overview.text

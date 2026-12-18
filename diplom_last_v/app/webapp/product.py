@@ -249,7 +249,7 @@ class ProfileForm(TrainingProfile):
     model_config = {'extra':'ignore'}
     name: FullName
     sport: Name
-    goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=220)] = ''
     fatigue_limit: Rating = 8
     sleep_limit: Rating = 4
     training_context: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)] = ""
@@ -263,7 +263,7 @@ class ProfileForm(TrainingProfile):
         return {key:getattr(self,key) for key in TrainingProfile.model_fields} if self.primary_goal or self.level or self.place or self.limitations else {}
 
     def sport_label(self):
-        return ACTIVITIES[self.activity] if self.profile_data() else self.sport
+        return (self.activity_description if self.activity=='other' else ACTIVITIES[self.activity]) if self.profile_data() else self.sport
 
     @field_validator("ai_session_limit", mode="before")
     @classmethod
@@ -272,8 +272,19 @@ class ProfileForm(TrainingProfile):
 
     @model_validator(mode="after")
     def compatible_limits(self):
+        self.goal_outcome=self.goal
+        if self.primary_goal=='other' and not self.primary_goal_text:
+            raise ValueError('Опишите свою основную цель.')
+        if self.activity=='other' and not self.activity_description:
+            raise ValueError('Укажите направление занятий своими словами.')
+        if self.place=='other' and not self.place_description:
+            raise ValueError('Опишите место занятий.')
+        if not self.goal:
+            self.goal=self.primary_goal_text if self.primary_goal=='other' else GOALS.get(self.primary_goal,'')
+        if not self.goal:
+            raise ValueError('Укажите цель спортсмена.')
         if self.ai_session_limit and self.ai_session_limit > self.session_minutes:
-            raise ValueError("Лимит ИИ не должен превышать доступные минуты за занятие.")
+            raise ValueError("Максимальная длительность не должна превышать доступное время занятия.")
         if (self.sessions_per_week - 1) * (self.min_rest_days + 1) > 6:
             raise ValueError("Столько занятий с указанными днями отдыха не помещается в 7 дней.")
         return self
@@ -463,7 +474,7 @@ async def invalid_form(request: Request, exc: RequestValidationError):
     labels = {"name": "ФИО", "login": "Логин", "password": "Пароль", "day": "Дата",
               "title": "Название", "sport": "Вид спорта", "goal": "Цель", "minutes": "Длительность, мин",
               "session_minutes": "Минуты за занятие", "sessions_per_week": "Занятий в неделю",
-              "ai_session_limit": "Лимит длительности для ИИ", "min_rest_days": "Дни отдыха",
+              "ai_session_limit": "Максимальная длительность занятия", "min_rest_days": "Дни отдыха",
               "rpe": "Усилие RPE", "fatigue": "Усталость", "sleep_quality": "Качество сна",
               "notes": "Заметки", "pain": "Комментарий о боли", "code": "Код приглашения",
               "coach_method": "Методика тренера", "request_notes": "Дополнительные указания",
@@ -472,7 +483,11 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "secondary_goals": "Дополнительные цели", "level": "Уровень подготовки",
               "place": "Место занятий", "equipment": "Оборудование", "limitations": "Ограничения",
               "baseline": "Исходные возможности", "preferences": "Предпочтения",
-              "swim_pace_seconds_100m": "Темп на 100 м", "swim_continuous_m": "Непрерывная дистанция"}
+              "primary_goal_text":"Своя цель", "additional_goals_text":"Другие задачи",
+              "equipment_description":"Доступный инвентарь", "activity_description":"Направление занятий",
+              "place_description":"Место занятий", "pace_distance_m":"Известная дистанция",
+              "pace_seconds":"Время прохождения дистанции", "continuous_distance_m":"Дистанция без остановки",
+              "distance_step_m":"Шаг дистанции", "swim_pace_seconds_100m": "Темп на 100 м", "swim_continuous_m": "Непрерывная дистанция"}
     messages = []
     for error in exc.errors():
         if 'secondary_goals' in error['loc'] and error['type']=='too_long':

@@ -4,13 +4,46 @@ GOALS = {'glutes':'Развить ягодичные мышцы','back':'Укр�
          'flexibility':'Улучшить гибкость','whole_body':'Укрепить всё тело','muscle_gain':'Увеличить мышечную массу',
          'endurance':'Повысить выносливость','fat_loss':'Снизить долю жира','other':'Другая цель'}
 LEVELS = {'beginner':'Начинающий','intermediate':'Есть регулярный опыт','advanced':'Опытный'}
-PLACES = {'gym':'Тренажёрный зал','home':'Дома','outdoors':'На улице','pool':'Бассейн'}
-ACTIVITIES = {'fitness':'Фитнес и силовая подготовка','running':'Бег','swimming':'Плавание','cycling':'Велоспорт'}
+PLACES = {'gym':'Тренажёрный зал','home':'Дома','outdoors':'На улице','pool':'Бассейн','other':'Другое место'}
+ACTIVITIES = {'fitness':'Фитнес и силовая подготовка','running':'Бег','swimming':'Плавание','cycling':'Велоспорт','other':'Другое направление'}
 EQUIPMENT = {'dumbbells':'Гантели','barbell':'Штанга','bench':'Устойчивая скамья','cables':'Блочные тренажёры',
              'machines':'Силовые тренажёры','bands':'Эластичная лента','bike':'Велосипед / велотренажёр',
              'treadmill':'Беговая дорожка','board':'Плавательная доска','pool':'Бассейн'}
+EQUIPMENT.update({'kettlebell':'Гиря','pullup_bar':'Турник','suspension':'Петли для тренировок'})
 MOVEMENTS = {'impact':'Прыжки и ударная нагрузка','knee_flexion':'Приседания и выпады',
              'overhead':'Жимы над головой','hip_hinge':'Наклоны с отягощением'}
+
+GYM_EQUIPMENT = {'dumbbells','barbell','bench','cables','machines','bike','treadmill'}
+
+
+def equipment_from_text(text, *, unavailable=False):
+    """Recognize common equipment without discarding the trainer's full description."""
+    import re
+    normalized=text.lower().replace('ё','е')
+    aliases={'dumbbells':r'гантел\w*', 'barbell':r'штанг\w*|гриф\w*',
+             'bench':r'скам\w*', 'cables':r'кроссовер\w*|блочн\w*\s+тренажер\w*|тягов\w*\s+блок\w*',
+             'machines':r'силов\w*\s+тренажер\w*', 'bands':r'резин\w*|эластичн\w*\s+лент\w*|эспандер\w*',
+             'bike':r'велосипед\w*|велотренажер\w*', 'treadmill':r'бегов\w*\s+дорожк\w*',
+             'board':r'плавательн\w*\s+доск\w*|доск\w*\s+для\s+плаван\w*', 'pool':r'бассейн\w*',
+             'kettlebell':r'гиря|гири|гирю|гирь\w*', 'pullup_bar':r'турник\w*', 'suspension':r'trx|петл\w*'}
+    found=[]
+    for key,pattern in aliases.items():
+        matches=list(re.finditer(r'\b(?:'+pattern+r')\b',normalized))
+        absent=lambda match:bool(re.search(r'(?:без|нет|исключ\w*)\s+(?:\w+\s+){0,2}$',normalized[max(0,match.start()-35):match.start()])
+                                 or re.match(r'\s*(?:нет|отсутств\w*)\b',normalized[match.end():]))
+        if any(absent(match)==unavailable for match in matches):
+            found.append(key)
+    return found
+
+
+def available_equipment(profile):
+    notes=profile.get('equipment_description','')
+    if profile.get('place')=='gym' and not profile.get('equipment'):
+        if not notes:return GYM_EQUIPMENT.copy()
+        missing=set(equipment_from_text(notes,unavailable=True))
+        # A note about missing dumbbells does not remove every other gym machine.
+        if missing and 'только' not in notes.lower():return GYM_EQUIPMENT-missing
+    return set(profile.get('equipment',[])) | ({'pool'} if profile.get('place')=='pool' else set())
 
 
 def item(key, name, mode, targets, technique, equipment=(), activity='fitness', tags=(), sides=1, tempo=3):
@@ -54,14 +87,18 @@ CATALOG = [
  item('long_crawl','Кроль с акцентом на вытяжение','distance',('endurance',), 'После входа руки мягко вытягивайтесь вперёд, гребите без паузы со скольжением; не задерживайте дыхание.',('pool',),activity='swimming'),
  item('easy_swim','Лёгкий кроль для разминки и завершения','distance',('endurance',), 'Плывите лёгким кролем с ровным выдохом и спокойным ритмом; без ускорения.',('pool',),activity='swimming'),
  item('relax','Спокойная ходьба и восстановление дыхания','time',('whole_body','flexibility'), 'Постепенно снижайте темп ходьбы, расслабьте плечи и восстановите обычное дыхание.'),
+ item('kb_deadlift','Тяга гири с пола','reps',('glutes','legs','back','muscle_gain'), 'Гиря между стопами. Отведите таз назад и поднимитесь с нейтральной спиной; опускайте подконтрольно.',('kettlebell',),tags=('hip_hinge',)),
+ item('kb_goblet_squat','Приседание с гирей у груди','reps',('legs','glutes','muscle_gain'), 'Держите гирю у груди, приседайте до контролируемой глубины, сохраняя опору на всю стопу.',('kettlebell',),tags=('knee_flexion',)),
+ item('supported_pullup','Подтягивания с опорой ногами','reps',('back','muscle_gain'), 'Используйте надёжный турник доступной высоты. Помогайте ногами с устойчивой опоры, тяните локти вниз, без раскачивания.',('pullup_bar','bench'),tags=('overhead',)),
+ item('suspension_row','Тяга корпуса на петлях','reps',('back','whole_body','muscle_gain'), 'Проверьте крепление петель. Корпус прямой, тяните грудь к рукоятям, локти назад. Угол наклона подберите по усилию.',('suspension',)),
 ]
 BY_ID = {entry['id']:entry for entry in CATALOG}
 
 
 def eligible(profile):
-    equipment = set(profile.get('equipment', [])) | ({'pool'} if profile.get('place') == 'pool' else set())
+    equipment = available_equipment(profile)
     excluded = set(profile.get('excluded_movements', []))
     activity = profile.get('activity', 'fitness')
     return [e for e in CATALOG if set(e['equipment']) <= equipment and not excluded.intersection(e['tags'])
             and not (e['id']=='easy_run' and profile.get('place')!='outdoors' and 'treadmill' not in equipment)
-            and (e['activity'] in ('fitness', activity) or activity == 'fitness' and e['activity'] != 'swimming')]
+            and (e['activity'] in ('fitness', activity) or activity in ('fitness','other') and e['activity'] != 'swimming')]

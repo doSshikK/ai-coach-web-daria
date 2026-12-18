@@ -66,16 +66,17 @@ def seconds_for(entry: ExerciseSet, profile: dict) -> int:
             raise ValueError('Одно удержание растяжки не должно превышать лимит продукта 60 секунд; используйте короткие подходы.')
         work = entry.work_seconds * spec['sides']
     else:
-        pace = profile.get('swim_pace_seconds_100m')
+        pace = profile.get('pace_seconds') or profile.get('swim_pace_seconds_100m')
+        reference = profile.get('pace_distance_m') or 100
         if not pace:
-            raise ValueError('Для расчёта плавания нужен комфортный темп на 100 м.')
-        if entry.distance_m % profile.get('pool_length_m',25):
-            raise ValueError('Плавательный отрезок должен быть кратен длине бассейна.')
-        if entry.distance_m > profile.get('swim_continuous_m',0):
-            raise ValueError('Непрерывный отрезок превышает указанную возможность пловца.')
+            raise ValueError('Для расчёта длительности укажите время прохождения известной дистанции.')
+        if entry.distance_m % (profile.get('distance_step_m') or profile.get('pool_length_m',25)):
+            raise ValueError('Отрезок должен быть кратен указанному шагу дистанции.')
+        if entry.distance_m > (profile.get('continuous_distance_m') or profile.get('swim_continuous_m') or 0):
+            raise ValueError('Непрерывный отрезок превышает указанную дистанцию без остановки.')
         # Technical drills are estimated more slowly than the swimmer's easy crawl.
         factor = 1.25 if entry.exercise_id == 'kick_board' else 1
-        work = math.ceil(entry.distance_m * pace / 100 * factor)
+        work = math.ceil(entry.distance_m * pace / reference * factor)
     rests = max(0,entry.sets-1) + entry.sets*(spec['sides']-1)
     return entry.sets*work + rests*entry.rest_seconds
 
@@ -90,7 +91,7 @@ def progression(week, entry):
     """No invented weights or automatic weekly increase from aggregate RPE alone."""
     comparable=[]
     weights=[]
-    weighted=bool(set(BY_ID[entry.exercise_id]['equipment']) & {'dumbbells','barbell','machines','cables'})
+    weighted=bool(set(BY_ID[entry.exercise_id]['equipment']) & {'dumbbells','barbell','machines','cables','kettlebell'})
     for log in week.get('training_log',[]):
         if log['status']!='Выполнено' or log.get('rpe') is None or log['rpe']>6:
             continue
@@ -101,13 +102,16 @@ def progression(week, entry):
                     comparable.append(log['date'])
                     weights.append(result.get('weight_kg'))
     ready=len(set(comparable))>=2 and len(set(weights[-2:]))==1 and all(c['fatigue']<6 and c['sleep_quality']>4 and not c['pain'] for c in week.get('wellbeing_log',[])[-2:])
+    profile=week.get('training_profile',{})
+    step=profile.get('distance_step_m') or profile.get('pool_length_m',25)
+    continuous=profile.get('continuous_distance_m') or profile.get('swim_continuous_m',0)
     next_step = ('Добавить 1 повтор в подходе; вес пока сохранить.' if entry.repetitions and entry.repetitions<15 else
                  'Согласовать с тренером минимальную ступень веса; число подходов сохранить.' if entry.repetitions and weighted else
                  'Согласовать с тренером следующий вариант упражнения; автоматически объём не повышать.' if entry.repetitions or '_stretch' in entry.exercise_id else
-                 f"После двух успешных сопоставимых занятий добавить {week.get('training_profile',{}).get('pool_length_m',25)} м только к одному отрезку, если хватает времени." if entry.distance_m else
+                 f"После двух успешных сопоставимых занятий добавить {step} м только к одному отрезку, если хватает времени." if entry.distance_m else
                  'После двух успешных сопоставимых занятий добавить 30 секунд только к одному рабочему интервалу, если хватает времени.')
-    if entry.distance_m and entry.distance_m+week.get('training_profile',{}).get('pool_length_m',25)>week.get('training_profile',{}).get('swim_continuous_m',0):
-        next_step='Сохранить длину отрезков: следующий шаг превышает указанную непрерывную дистанцию. Сначала тренеру нужно уточнить текущие возможности пловца.'
+    if entry.distance_m and entry.distance_m+step>continuous:
+        next_step='Сохранить длину отрезков: следующий шаг превышает указанную дистанцию без остановки. Сначала тренеру нужно уточнить текущие возможности спортсмена.'
     if not ready:
         next_step='Пока повторить этот объём. Сначала нужны два сопоставимых отчёта с выполненным объёмом, целевым усилием и обычным восстановлением.'
     return dict(ready=ready,evidence_dates=sorted(set(comparable))[-2:],next_step=next_step)
@@ -155,8 +159,8 @@ def materialize(program: ProgramContent, week: dict) -> dict:
     if minutes>maximum:
         raise ValueError(f'Расчётное время с отдыхом и переходами {minutes} мин превышает лимит {maximum} мин.')
     prescription={'version':2,'focus':program.focus,'exercises':rows,'estimated_seconds':total,
-                  'phase_minutes':{phase:round(seconds/60,1) for phase,seconds in phase_seconds.items()},
-                  'time_basis':'Рабочие интервалы, отдых между подходами и сторонами; 45 секунд на переход между упражнениями. Силовые повторения — 3–4 секунды; плавание — по комфортному темпу из анкеты.'}
+                  'phase_minutes':{phase:math.ceil(seconds/60) for phase,seconds in phase_seconds.items()},
+                  'time_basis':'Рабочие интервалы, отдых между подходами и сторонами; 45 секунд на переход между упражнениями. Повторения — по темпу упражнения, дистанции — по исходным показателям. Минуты округлены вверх; время этапов приблизительное.'}
     lines=[program.focus]
     for row in rows:
         lines.append(f"{PHASES[row['phase']]} · {row['name']}: {row['volume']}; отдых {row['rest_seconds']} сек; усилие {row['effort']}/10. {row['technique']}")
@@ -209,8 +213,8 @@ def verify_goal_coverage(week, sessions):
         raise ValueError('В упражнениях недели не отражены все выбранные цели.')
     if 'whole_body' in goals or profile.get('primary_goal') in ('muscle_gain','fat_loss'):
         ids={e['exercise_id'] for s in sessions for e in s['prescription']['exercises'] if e['phase']=='main'}
-        groups=[{'glute_bridge','hip_thrust','db_rdl','box_squat','goblet_squat','reverse_lunge'},
-                {'cable_row','band_row','db_row','lat_pulldown','bird_dog'},
+        groups=[{'glute_bridge','hip_thrust','db_rdl','box_squat','goblet_squat','reverse_lunge','kb_deadlift','kb_goblet_squat'},
+                {'cable_row','band_row','db_row','lat_pulldown','bird_dog','supported_pullup','suspension_row'},
                 {'wall_pushup','incline_pushup','db_press'}]
         if any(not ids.intersection(group) for group in groups):
             raise ValueError('Для подготовки всего тела в неделе нужны движения для ног/таза, спины и жимовые движения.')

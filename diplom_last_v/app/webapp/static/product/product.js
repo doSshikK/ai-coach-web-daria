@@ -310,3 +310,19 @@ for(const primary of document.querySelectorAll('select[name=primary_goal]')){
 }
 const catalogueSearch=document.querySelector('[data-catalog-search]');
 catalogueSearch?.addEventListener('input',()=>{const query=catalogueSearch.value.toLocaleLowerCase().trim();for(const entry of document.querySelectorAll('[data-catalog-entry]'))entry.hidden=!entry.textContent.toLocaleLowerCase().includes(query);});
+
+// The same optional text pattern is used for goals, activities and places.
+for (const select of document.querySelectorAll('select[name=primary_goal], select[name=activity], select[name=place]')) {
+  const field=select.form.querySelector(`[data-custom-field="${select.name}"]`);
+  if (!field) continue;
+  const update=()=>{
+    const active=select.value==='other';
+    field.hidden=!active;
+    for (const input of field.querySelectorAll('input, textarea')) {
+      input.disabled=!active;
+      input.required=active;
+    }
+  };
+  select.addEventListener('change',update);
+  update();
+}

@@ -294,7 +294,7 @@ def test_structured_limits_are_saved_and_invalidate_previous_draft(signed_in,mon
     assert coach.post(profile+'/analyses/1/review',data={'review':'approved'}).status_code==409
     invalid=coach.post(profile+'/profile',data={'name':'Тестовый спортсмен','sport':'Бег','goal':'5 км',
         'session_minutes':30,'ai_session_limit':45})
-    assert invalid.status_code==422 and 'Лимит ИИ' in invalid.text
+    assert invalid.status_code==422 and 'Максимальная длительность' in invalid.text
     impossible=coach.post(profile+'/profile',data={'name':'Тестовый спортсмен','sport':'Бег','goal':'5 км',
         'sessions_per_week':7,'min_rest_days':1})
     assert impossible.status_code==422 and 'не помещается' in impossible.text
