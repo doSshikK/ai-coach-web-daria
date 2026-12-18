@@ -54,7 +54,7 @@
     </section>
     <section class="panel settings-section" id="data-settings" aria-labelledby="data-heading">
       <div class="settings-heading"><span class="action-icon green">{{ icon('book') }}</span><div><h2 id="data-heading">Мои данные</h2><p class="help">Сохраните копию журналов и оценок самочувствия.</p></div></div>
-      <div class="settings-row"><div><strong>{{ 'Журналы вашей команды' if account.role == 'coach' else 'Мой журнал тренировок' }}</strong><p class="help">За последние 30 дней · CSV для Excel и других таблиц.</p></div></div>
+      <div class="settings-row"><div><strong>{{ 'Журналы вашей команды' if account.role == 'coach' else 'Мой журнал тренировок' }}</strong><p class="help">За последние 30 дней · CSV с журналом, фактическими подходами, объёмом и весами. Упражнения идут отдельными строками.</p></div></div>
       <a class="button secondary" href="/settings/journal.csv" download>{{ icon('download') }} Скачать {{ 'журналы' if account.role == 'coach' else 'журнал' }}</a>
     </section>
     {% if account.role == 'coach' %}

@@ -77,7 +77,10 @@ def test_audit_newer_draft_invalidates_older_pending_draft(signed_in,monkeypatch
     new.summary='Более новый разбор, другой вариант.'
     new.adjustments[0].title='Новый вариант ходьбы'
     monkeypatch.setattr(agent,'request_draft',AsyncMock(side_effect=[old,new]))
-    coach.post(profile+'/analysis');coach.post(profile+'/analysis')
+    coach.post(profile+'/analysis')
+    # A changed request creates a new draft; an identical pending request reuses its result.
+    coach.post(profile+'/analysis',data={'request_notes':'Предложите другой вариант спокойной ходьбы.'})
+    assert agent.request_draft.await_count==2
     response=coach.post(profile+'/analyses/1/review',data={'review':'approved'},follow_redirects=False)
     assert response.status_code==409, 'AUD-05: после создания нового разбора можно утвердить старый, если исходные данные не изменились'
 

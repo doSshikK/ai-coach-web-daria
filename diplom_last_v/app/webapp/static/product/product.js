@@ -296,8 +296,17 @@ for(const form of document.querySelectorAll('form[data-journal]')){
   });
 }
 for(const primary of document.querySelectorAll('select[name=primary_goal]')){
-  function update(){for(const box of primary.form.querySelectorAll('input[name=secondary_goals]')){box.disabled=box.value===primary.value;if(box.disabled)box.checked=false;}}
-  primary.addEventListener('change',update);update();
+  const boxes=[...primary.form.querySelectorAll('input[name=secondary_goals]')];
+  function update(){
+    for(const box of boxes)if(box.value===primary.value)box.checked=false;
+    const count=boxes.filter(box=>box.checked).length;
+    for(const box of boxes)box.disabled=box.value===primary.value||(!box.checked&&count>=3);
+    const status=primary.form.querySelector('[data-goal-count]');
+    if(status)status.textContent=`Выбрано ${count} из 3. Основная цель учитывается отдельно.`;
+  }
+  primary.addEventListener('change',update);
+  for(const box of boxes)box.addEventListener('change',update);
+  update();
 }
 const catalogueSearch=document.querySelector('[data-catalog-search]');
 catalogueSearch?.addEventListener('input',()=>{const query=catalogueSearch.value.toLocaleLowerCase().trim();for(const entry of document.querySelectorAll('[data-catalog-entry]'))entry.hidden=!entry.textContent.toLocaleLowerCase().includes(query);});

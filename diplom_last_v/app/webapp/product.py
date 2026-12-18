@@ -57,6 +57,7 @@ NOTICES = {
     "journal": "Тренировка записана в журнал.",
     "checkin": "Самочувствие сохранено.",
     "analysis": "Анализ сохранён. Проверьте результат.",
+    "analysis_cached": "Открыт готовый черновик по этим данным. Проверьте и утвердите его либо измените условия запроса.",
     "existing_log": "Отчёт уже существует. Открыто редактирование; прежние данные пока сохранены.",
     "approved": "Решение подтверждено. Спортсмен видит актуальный план.",
     "declined": "Предложение отклонено.",
@@ -467,9 +468,16 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "notes": "Заметки", "pain": "Комментарий о боли", "code": "Код приглашения",
               "coach_method": "Методика тренера", "request_notes": "Дополнительные указания",
               "current_password": "Текущий пароль", "new_password": "Новый пароль",
-              "confirm_password": "Повтор нового пароля"}
+              "confirm_password": "Повтор нового пароля", "primary_goal": "Основная цель",
+              "secondary_goals": "Дополнительные цели", "level": "Уровень подготовки",
+              "place": "Место занятий", "equipment": "Оборудование", "limitations": "Ограничения",
+              "baseline": "Исходные возможности", "preferences": "Предпочтения",
+              "swim_pace_seconds_100m": "Темп на 100 м", "swim_continuous_m": "Непрерывная дистанция"}
     messages = []
     for error in exc.errors():
+        if 'secondary_goals' in error['loc'] and error['type']=='too_long':
+            messages.append('Выберите не более трёх дополнительных целей.')
+            continue
         if error["type"] == "value_error":
             messages.append(str(error["ctx"]["error"]))
             continue
@@ -870,6 +878,24 @@ def csv_text(value: str) -> str:
     return value
 
 
+EXERCISE_CSV_HEADERS = ('Упражнение', 'Подходы', 'Повторения за подход', 'Вес, кг',
+                        'Метры за отрезок', 'Секунд за подход')
+
+
+def journal_csv_rows(base: tuple, results: list, type_index: int) -> list:
+    # Keep one workout row; child exercise rows do not inflate workout counts.
+    rows=[base+('',)*len(EXERCISE_CSV_HEADERS)]
+    for result in results:
+        detail=list(base)
+        detail[type_index]='Упражнение'
+        name=BY_ID.get(result['exercise_id'],{}).get('name',result['exercise_id'])
+        facts=[result.get(key) for key in ('completed_sets','repetitions','weight_kg','distance_m','work_seconds')]
+        facts=['' if value is None else value for value in facts]
+        if facts[2]!='':facts[2]=str(facts[2]).replace('.',',')
+        rows.append(tuple(detail)+(csv_text(name),*facts))
+    return rows
+
+
 @app.get("/settings/journal.csv")
 def export_settings_journal(db: DB, account: Account):
     require(account)
@@ -880,13 +906,14 @@ def export_settings_journal(db: DB, account: Account):
     owner = account["id"] if account["role"] == "coach" else account["athlete_id"]
     records = []
     for row in db.execute(
-        f"""SELECT a.name, a.sport, l.date, l.title, l.status, l.rpe, l.notes
+        f"""SELECT a.name, a.sport, l.date, l.title, l.status, l.rpe, l.notes, l.exercise_results
             FROM workout_logs l JOIN athletes a ON a.id=l.athlete_id
             WHERE {scope} AND l.date BETWEEN %s AND %s ORDER BY l.date DESC, l.id DESC""",
         (owner, start, end),
     ):
-        records.append((row["date"], csv_text(row["name"]), csv_text(row["sport"]), "Тренировка",
-                        csv_text(row["title"]), row["status"], row["rpe"], "", "", csv_text(row["notes"]), ""))
+        base=(row["date"], csv_text(row["name"]), csv_text(row["sport"]), "Тренировка",
+              csv_text(row["title"]), row["status"], row["rpe"], "", "", csv_text(row["notes"]), "")
+        records.extend(journal_csv_rows(base,row['exercise_results'],3))
     for row in db.execute(
         f"""SELECT a.name, a.sport, c.date, c.fatigue, c.sleep_quality, c.pain
             FROM checkins c JOIN athletes a ON a.id=c.athlete_id
@@ -894,10 +921,10 @@ def export_settings_journal(db: DB, account: Account):
         (owner, start, end),
     ):
         records.append((row["date"], csv_text(row["name"]), csv_text(row["sport"]), "Самочувствие",
-                        "", "", "", row["fatigue"], row["sleep_quality"], "", csv_text(row["pain"])))
+                        "", "", "", row["fatigue"], row["sleep_quality"], "", csv_text(row["pain"]))+('',)*len(EXERCISE_CSV_HEADERS))
     content = io.StringIO(newline="")
     writer = csv.writer(content, delimiter=";")
-    writer.writerow(("Дата", "Спортсмен", "Вид спорта", "Тип", "Название", "Выполнение", "RPE", "Усталость", "Качество сна", "Заметки", "Боль"))
+    writer.writerow(("Дата", "Спортсмен", "Вид спорта", "Тип", "Название", "Выполнение", "RPE", "Усталость", "Качество сна", "Заметки", "Боль")+EXERCISE_CSV_HEADERS)
     writer.writerows(sorted(records, key=lambda row: row[0], reverse=True))
     return Response(content.getvalue().encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="ai-coach-journal-30-days.csv"'})
@@ -909,14 +936,12 @@ def export_journal(athlete_id: int, db: DB, account: Account):
     journal, checkins = store.journal_entries(db, athlete_id, store.today())
     content = io.StringIO(newline="")
     writer = csv.writer(content, delimiter=";")
-    writer.writerow(("Дата", "Тип", "Название", "Выполнение", "RPE", "Усталость", "Качество сна", "Заметки", "Боль"))
-    records = [
-        (item["date"], "Тренировка", csv_text(item["title"]), item["status"], item["rpe"], "", "", csv_text(item["notes"]), "")
-        for item in journal
-    ] + [
-        (item["date"], "Самочувствие", "", "", "", item["fatigue"], item["sleep_quality"], "", csv_text(item["pain"]))
-        for item in checkins
-    ]
+    writer.writerow(("Дата", "Тип", "Название", "Выполнение", "RPE", "Усталость", "Качество сна", "Заметки", "Боль")+EXERCISE_CSV_HEADERS)
+    records=[]
+    for item in journal:
+        base=(item['date'],'Тренировка',csv_text(item['title']),item['status'],item['rpe'],'','',csv_text(item['notes']),'')
+        records.extend(journal_csv_rows(base,item['exercise_results'],1))
+    records.extend((item['date'],'Самочувствие','','','',item['fatigue'],item['sleep_quality'],'',csv_text(item['pain']))+('',)*len(EXERCISE_CSV_HEADERS) for item in checkins)
     writer.writerows(sorted(records, key=lambda row: row[0], reverse=True))
     return Response(
         content.getvalue().encode("utf-8-sig"), media_type="text/csv",
@@ -1097,6 +1122,16 @@ async def run_analysis(
     snapshot_hash = store.fingerprint(week)
     request_notes = request_notes.strip()
     request_week = {**week, "request_notes": request_notes} if request_notes else week
+    previous=db.execute('SELECT snapshot_hash,result,review,created_at FROM analyses WHERE athlete_id=%s ORDER BY id DESC LIMIT 1',
+                        (athlete_id,)).fetchone()
+    if (previous and previous['review']=='pending' and previous['snapshot_hash']==snapshot_hash
+            and previous['created_at']>=int(time.time())-300
+            and previous['result'].get('status')=='draft_ready'
+            and previous['result'].get('kind')==mode
+            and previous['result'].get('model')==model_label()
+            and previous['result'].get('request_notes','')==request_notes
+            and previous['result'].get('method_check',{}).get('status')=='passed'):
+        return redirect(profile_url(athlete_id,'analysis'),'analysis_cached')
     try:
         result = await build_report(request_week, mode)
     except ModelUnavailable as error:

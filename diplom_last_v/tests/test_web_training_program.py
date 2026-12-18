@@ -1,4 +1,6 @@
 import json
+import csv
+import io
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -64,6 +66,14 @@ def test_actual_exercise_results_are_owned_and_reach_progress_and_generator(sign
     with store.connection() as db:
         week=store.snapshot(db,db.execute('SELECT * FROM athletes WHERE id=1').fetchone(),today)
         assert week['training_log'][-1]['exercise_results'][0]['repetitions']==10
+    for client,url in ((coach,path+'/journal.csv'),(athlete,path+'/journal.csv'),(coach,'/settings/journal.csv'),(athlete,'/settings/journal.csv')):
+        download=client.get(url)
+        rows=list(csv.DictReader(io.StringIO(download.content.decode('utf-8-sig')),delimiter=';'))
+        detail=next(row for row in rows if row['Тип']=='Упражнение')
+        assert detail['Упражнение']=='Ягодичный мост на полу'
+        assert detail['Подходы']=='3' and detail['Повторения за подход']=='10'
+        assert detail['Вес, кг']==''  # Unknown weights stay empty, not invented as zero.
+        assert sum(row['Тип']=='Тренировка' for row in rows)==2
     bad=json.dumps([dict(exercise_id='hip_thrust',completed_sets=3,repetitions=10)])
     assert athlete.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=bad)).status_code==422
     assert coach.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=result)).status_code==403
@@ -92,6 +102,9 @@ def test_v2_generation_keeps_coach_approval_and_rechecks_canonical_content(signe
     response=coach.post(path+'/analysis',data={'mode':'plan'})
     assert response.status_code==200 and 'Утвердить неделю' in response.text, response.context.get('analyses')
     assert 'Ягодичный мост на полу' in response.text and '3 × 10 повт.' in response.text
+    repeated=coach.post(path+'/analysis',data={'mode':'plan'})
+    assert repeated.status_code==200 and 'Открыт готовый черновик' in repeated.text
+    assert agent.request_draft.await_count==1
     assert 'Ягодичный мост на полу' not in athlete.get(path+'?tab=plan').text
     with store.connection() as db:
         record=db.execute('SELECT result FROM analyses WHERE id=1').fetchone()['result']
@@ -103,3 +116,24 @@ def test_v2_generation_keeps_coach_approval_and_rechecks_canonical_content(signe
         db.execute('UPDATE analyses SET result=%s WHERE id=1',(Jsonb(record),))
     assert coach.post(path+'/analyses/1/review',data={'review':'approved'}).status_code==200
     assert '3 × 10 повт.' in athlete.get(path+'?tab=plan').text
+
+
+def test_extra_goals_error_names_the_selection_limit(signed_in):
+    coach,_,path,_=signed_in
+    page=coach.post(path+'/profile',data=dict(name='Тестовый спортсмен',sport='Фитнес',goal='Укрепить всё тело',
+        primary_goal='whole_body',secondary_goals=['glutes','back','legs','flexibility']))
+    assert page.status_code==422
+    assert 'Выберите не более трёх дополнительных целей' in page.text
+    assert 'максимум символов' not in page.text
+
+
+def test_export_preserves_zero_values_and_decimal_weights(signed_in):
+    coach,athlete,path,today=signed_in
+    complete_profile(coach,path);assert save_program(coach,path,today).status_code==200
+    results=[dict(exercise_id='glute_bridge',completed_sets=0,repetitions=0,weight_kg=10.5),
+             dict(exercise_id='bird_dog',completed_sets=2,repetitions=6,weight_kg=0)]
+    assert athlete.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Частично',rpe=4,
+        exercise_results=json.dumps(results))).status_code==200
+    rows=list(csv.DictReader(io.StringIO(coach.get('/settings/journal.csv').content.decode('utf-8-sig')),delimiter=';'))
+    facts=[row for row in rows if row['Тип']=='Упражнение']
+    assert [(row['Подходы'],row['Повторения за подход'],row['Вес, кг']) for row in facts]==[('0','0','10,5'),('2','6','0,0')]

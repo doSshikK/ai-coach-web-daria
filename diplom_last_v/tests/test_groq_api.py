@@ -50,7 +50,7 @@ async def test_json_generation_error_is_distinct_from_configuration_error(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('remaining,delay,expected_calls', [('12','2',2),('0','2',1),('12','60',1)])
+@pytest.mark.parametrize('remaining,delay,expected_calls', [('12','2',3),('0','2',1),('12','60',3),('12','120',1)])
 async def test_rate_limit_retry_is_bounded_and_respects_daily_quota(monkeypatch,remaining,delay,expected_calls):
     calls=[]
     def respond(request):
@@ -63,6 +63,36 @@ async def test_rate_limit_retry_is_bounded_and_respects_daily_quota(monkeypatch,
         await api.complete(LLMSettings('groq','openai/gpt-oss-20b',KEY),[])
     assert len(calls)==expected_calls
     assert sleep.await_count==expected_calls-1
+
+
+@pytest.mark.asyncio
+async def test_generation_and_review_wait_for_token_window_instead_of_bursting(monkeypatch):
+    calls=[]
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200,headers={'x-ratelimit-remaining-tokens':'10',
+            'x-ratelimit-limit-tokens':'8000','x-ratelimit-reset-tokens':'37.5s'},
+            json={'choices':[{'message':{'content':'Готово'}}]})
+    real=httpx.AsyncClient
+    monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(respond),**kwargs))
+    sleep=AsyncMock();monkeypatch.setattr(api.asyncio,'sleep',sleep)
+    config=LLMSettings('groq','openai/gpt-oss-20b',KEY)
+    await api.complete(config,[])
+    await api.complete(config,[],max_tokens=1800)
+    assert len(calls)==2 and sleep.await_count==1
+    assert 37<=sleep.await_args.args[0]<=38
+
+
+@pytest.mark.asyncio
+async def test_daily_token_limit_does_not_retry_even_if_request_quota_remains(monkeypatch):
+    def respond(request):
+        return httpx.Response(429,headers={'retry-after':'3600','x-ratelimit-remaining-requests':'80'},
+                              json={'error':{'message':'Rate limit reached on tokens per day (TPD)'}})
+    real=httpx.AsyncClient
+    monkeypatch.setattr(api.httpx,'AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(respond),**kwargs))
+    sleep=AsyncMock();monkeypatch.setattr(api.asyncio,'sleep',sleep)
+    with pytest.raises(ModelUnavailable):await api.complete(LLMSettings('groq','openai/gpt-oss-20b',KEY),[])
+    sleep.assert_not_awaited()
 
 
 def test_wizard_stores_secret_without_echoing_it(tmp_path,monkeypatch):
