@@ -4,7 +4,7 @@
 <body class="{{ 'workspace role-' ~ account.role if account else 'public' }}{{ ' landing-page' if landing }}">
 {% if account %}
 <aside class="sidebar" aria-label="Навигация кабинета">
-  <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a><p class="brand-description">Ваш помощник<br>в тренировках и прогрессе</p>
+  <a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a>{% if not athlete %}<p class="brand-description">Ваш помощник<br>в тренировках и прогрессе</p>{% endif %}
   <button class="nav-toggle" type="button" data-nav-toggle aria-label="Открыть меню" aria-expanded="false" aria-controls="workspace-nav">{{ icon('menu') }}</button>
   <nav class="side-nav" id="workspace-nav" aria-label="Разделы">
   {% if account.role == 'coach' %}
@@ -22,7 +22,7 @@
     <a href="/athletes/{{ account.athlete_id }}?tab=journal" {% if tab == 'journal' %}aria-current="page"{% endif %}>{{ icon('book') }} Журнал</a>
     <a href="/settings" {% if request.url.path.startswith('/settings') or request.url.path.startswith('/account') %}aria-current="page"{% endif %}>{{ icon('settings') }} Настройки</a>
   {% endif %}</nav>
-  <div class="sidebar-tip"><span>{{ icon('spark') }} AI Coach</span><strong>{{ 'Больше времени на команду' if account.role == 'coach' else 'Двигайтесь в своём ритме' }}</strong><p>{{ 'Журнал и методика — основа разбора. Решение по плану всегда за вами.' if account.role == 'coach' else 'План от тренера, ваши отчёты и самочувствие — в одном месте.' }}</p><div class="tip-wave" aria-hidden="true"></div></div>
+  {% if not athlete %}<div class="sidebar-tip"><span>{{ icon('spark') }} AI Coach</span><strong>{{ 'Больше времени на команду' if account.role == 'coach' else 'Двигайтесь в своём ритме' }}</strong><p>{{ 'Журнал и методика — основа разбора. Решение по плану всегда за вами.' if account.role == 'coach' else 'План от тренера, ваши отчёты и самочувствие — в одном месте.' }}</p><div class="tip-wave" aria-hidden="true"></div></div>{% endif %}
   <div class="sidebar-account"><a class="account-identity" href="{{ '/settings#profile-settings' if account.role == 'coach' else '/athletes/' ~ account.athlete_id }}"><span class="side-avatar">{{ account.name[0]|upper }}</span><div class="account-copy"><strong>{{ account.name }}</strong><span>{{ 'Тренер' if account.role == 'coach' else 'Спортсмен' }}</span></div></a><a class="logout" href="/logout" data-logout>{{ icon('exit') }} Выйти</a></div>
 </aside>
 {% else %}{% block public_header %}<header class="public-header"><div class="frame"><a class="brand" href="/" aria-label="AI Coach, главная"><span class="brand-mark">{{ icon('spark') }}</span><span>AI Coach</span></a><div class="public-header-actions"><span class="public-tagline">Тренировки. Забота. Прогресс.</span>{{ theme_toggle() }}</div></div></header>{% endblock %}{% endif %}

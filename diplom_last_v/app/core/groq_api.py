@@ -69,13 +69,18 @@ def normalize_api_key(value: str) -> str:
     return value
 
 
-async def complete(config: LLMSettings,messages:list,schema:dict|None=None, *, max_tokens:int|None=None) -> str:
+async def complete(
+    config: LLMSettings, messages: list, schema: dict | None = None, *,
+    max_tokens: int | None = None, json_object: bool = False,
+) -> str:
     try: key=normalize_api_key(config.api_key)
     except ValueError as error:raise ModelUnavailable(str(error)) from error
     body={'model':config.model,'messages':messages,'stream':False,'temperature':0,
           'max_completion_tokens':max_tokens if max_tokens is not None else (5000 if schema else 256)}
     if config.model.startswith('openai/gpt-oss'):body['reasoning_effort']='low'
-    if schema:
+    if json_object:
+        body['response_format'] = {'type': 'json_object'}
+    elif schema:
         body['response_format']={'type':'json_schema','json_schema':{'name':'coach_report','schema':schema,'strict':True}}
     try:
         window=rate_window(config,key)
@@ -99,7 +104,10 @@ async def complete(config: LLMSettings,messages:list,schema:dict|None=None, *, m
         if response.status_code==400 and response.json().get('error',{}).get('code')=='json_validate_failed':
             raise StructuredResponseError('Groq не смог сформировать ответ по JSON-схеме.')
         if response.status_code!=200:raise ModelUnavailable(f'Groq вернул ошибку HTTP {response.status_code}. План не изменён.')
-        content=response.json()['choices'][0]['message']['content']
+        choice = response.json()['choices'][0]
+        if (schema or json_object) and choice.get('finish_reason') == 'length':
+            raise StructuredResponseError('Сервис ИИ не уместил ответ в доступный объём.')
+        content = choice['message']['content']
         if not isinstance(content,str) or not content.strip():raise ModelUnavailable('Groq вернул пустой ответ.')
         return content
     except httpx.HTTPError as error:

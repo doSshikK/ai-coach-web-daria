@@ -3,6 +3,7 @@
 import asyncio
 from datetime import date, timedelta
 from copy import deepcopy
+from itertools import combinations
 import json
 import logging
 import re
@@ -22,6 +23,10 @@ from app.core.training_program import DetailedSession, DetailedAdjustment, mater
 MODEL = model_label()
 
 logger = logging.getLogger(__name__)
+
+
+WEEKDAY_NAMES = ('понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье')
+WEEKDAY_LABELS = ('Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс')
 
 
 class DraftConstraintError(ValueError):
@@ -45,7 +50,68 @@ def verify_rest_days(week: dict, sessions: list[dict]) -> None:
         raise DraftConstraintError(f"Между занятиями требуется не меньше {rest} полных дней отдыха.")
 
 
+def available_weekdays(week: dict) -> set[int]:
+    """Apply explicit day lists. Leave prose about availability to the method reviewer."""
+    names = {name: index for index, name in enumerate(WEEKDAY_NAMES)}
+    names.update({label.lower(): index for index, label in enumerate(WEEKDAY_LABELS)})
+    allowed = set(range(7))
+    for field in ("coach_method", "training_context", "request_notes"):
+        for line in week.get(field, "").lower().splitlines():
+            match = re.fullmatch(r"\s*доступные дни\s*[:—-]\s*(.+)", line)
+            if match:
+                days = set(re.split(r"[\s,;]+", match[1].strip().rstrip("."))) - {"и"}
+                if days and days <= names.keys():
+                    allowed &= {names[day] for day in days}
+    return allowed
+
+
+def available_plan_offsets(week: dict, weekdays: set[int], count: int) -> list[tuple[int, ...]]:
+    start = date.fromisoformat(week["analysis_date"])
+    rest = week.get("hard_limits", {}).get("min_rest_days", 0)
+    adjacent = [(date.fromisoformat(item["date"]) - start).days for item in week.get("adjacent_sessions", [])]
+    offsets = [
+        offset for offset in range(1, 8)
+        if (start + timedelta(days=offset)).weekday() in weekdays
+        and all(abs(offset - other) > rest for other in adjacent)
+    ]
+    return [
+        days for days in combinations(offsets, count)
+        if all(second - first > rest for first, second in zip(days, days[1:]))
+    ]
+
+
+def schedule_question(week: dict) -> str:
+    allowed = available_weekdays(week)
+    count = week["sessions_per_week"]
+    if available_plan_offsets(week, allowed, count):
+        return ""
+    rest = week.get("hard_limits", {}).get("min_rest_days", 0)
+    if not allowed:
+        return "В указаниях перечислены разные доступные дни. Уточните дни занятий."
+    days = ", ".join(WEEKDAY_LABELS[day] for day in sorted(allowed))
+    when = f"В выбранные дни ({days})" if len(allowed) < 7 else "В ближайшие 7 дней"
+    maximum = next(
+        size for size in range(count - 1, -1, -1) if available_plan_offsets(week, allowed, size)
+    )
+    return (
+        f"{when} помещается {maximum} из {count} занятий при отдыхе {rest} дн. "
+        "Измените дни, число занятий или интервал отдыха."
+    )
+
+
+def reports_current_pain(text: str) -> bool:
+    # Plain, affirmative reports only. Other wording is still assessed by the model.
+    return bool(re.search(
+        r"(?:^|[.!?;\n])\s*(?:сейчас\s+|иногда\s+)?(?:болит|болят|боль при|боль в)\b",
+        text, re.IGNORECASE,
+    ))
+
+
 def verify_report_limits(week: dict, result: dict) -> None:
+    if result.get("draft_sessions"):
+        allowed = available_weekdays({**week, "request_notes": result.get("request_notes", week.get("request_notes", ""))})
+        if any(date.fromisoformat(session["date"]).weekday() not in allowed for session in result["draft_sessions"]):
+            raise DraftConstraintError("Тренировки должны приходиться на указанные доступные дни.")
     if 'training_profile' in week:
         for session in result.get('draft_sessions',[]) + result.get('draft_adjustments',[]):
             data=session.get('prescription',{})
@@ -179,11 +245,10 @@ def model_context(week: dict) -> dict:
         profile.pop('place', None)
         context['training_profile']={key:value for key,value in profile.items()
             if value not in (None,'',[]) and key not in ('swim_pace_seconds_100m','swim_continuous_m','pool_length_m')}
-    weekdays = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
     start = date.fromisoformat(week["analysis_date"])
     context["planning_calendar"] = [
         {"day_offset": offset, "date": (start + timedelta(days=offset)).isoformat(),
-         "weekday": weekdays[(start + timedelta(days=offset)).weekday()]}
+         "weekday": WEEKDAY_NAMES[(start + timedelta(days=offset)).weekday()]}
         for offset in range(1, 8)
     ]
     context['current_plan']=[compact_session(s) for s in context.get('current_plan',[])]
@@ -204,9 +269,16 @@ def catalog_table(entries,columns):
     return {'columns':list(columns),'rows':[[entry[key] for key in columns] for entry in entries]}
 
 
-async def request_json_once(schema, messages: list, *, max_tokens: int = 5000):
+async def request_json_once(schema, messages: list, *, max_tokens: int = 5000, fallback: bool = False):
     config = settings()
-    if config.provider == "groq":
+    if config.provider == "groq" and fallback:
+        format_message = {
+            "role": "system",
+            "content": "Верни объект JSON по этой схеме: "
+                       + json.dumps(schema.model_json_schema(), ensure_ascii=False, separators=(",", ":")),
+        }
+        content = await groq_complete(config, [format_message, *messages], max_tokens=max_tokens, json_object=True)
+    elif config.provider == "groq":
         content = await groq_complete(config, messages, schema.model_json_schema(), max_tokens=max_tokens)
     else:
         async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
@@ -223,15 +295,15 @@ async def request_json_once(schema, messages: list, *, max_tokens: int = 5000):
 
 
 async def request_json(schema, messages: list, *, max_tokens: int = 5000):
-    for attempt in range(2):
-        try:
-            return await request_json_once(schema, messages, max_tokens=max_tokens)
-        except (StructuredResponseError, ValidationError):
-            if attempt:
-                raise
-            messages = [*messages, {"role": "user", "content":
-                "Ответ не прошёл проверку JSON-схемы. Верни только JSON по указанной схеме, "
-                "соблюдай типы, обязательные поля, длину строк и размеры списков. Текст пиши по-русски."}]
+    try:
+        return await request_json_once(schema, messages, max_tokens=max_tokens)
+    except (StructuredResponseError, ValidationError):
+        retry = {
+            "role": "user",
+            "content": "Ответ не прошёл проверку JSON-схемы. Верни компактный JSON. "
+                       "Соблюдай обязательные поля и ограничения длины. Текст пиши по-русски.",
+        }
+        return await request_json_once(schema, [*messages, retry], max_tokens=max_tokens, fallback=True)
 
 
 async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revision: dict | None = None) -> Assessment | WeekPlan:
@@ -269,9 +341,7 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
         "не вычисляй дни недели самостоятельно. Если ограничения несовместимы, задай вопрос без черновика. "
         "hard_limits задаёт обязательные числовые ограничения: длительность не больше max_session_minutes, "
         "между занятиями не меньше min_rest_days полных дней без занятий. Учитывай также уже назначенные занятия. "
-        "Каждое занятие состоит из blocks: разминка, основная часть, завершение. "
-        "В каждом блоке minutes — длительность целым числом, description — упражнения и усилие, "
-        "без повторения минут в тексте. Сумма blocks.minutes не больше session_minutes. "
+        "Структура занятия: разминка, основная часть, завершение. "
         "Лимиты минут — верхние границы, а не обязательная длительность. Не увеличивай занятие, "
         "чтобы заполнить всё доступное время; при analysis запрещено любое увеличение. "
         "title — название занятия без дат и слов вроде 'завтра' или 'через 3 дня'. Даты покажет программа. "
@@ -349,8 +419,17 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             'Не предлагай подтвердить игнорирование ограничений: сохраняй их и запрашивай только совместимые уточнения. '
             'Верни только JSON по схеме.'
         )
-    # Числовые пороги уже проверены программой; модель получает методику и исходные записи.
+    else:
+        instructions += (
+            " Для каждого занятия заполни blocks. В каждом блоке minutes — целое число, "
+            "description — упражнения и усилие. Сумма минут не больше session_minutes."
+        )
     context = model_context(week)
+    if mode == "plan":
+        weekdays = available_weekdays(week)
+        if len(weekdays) < 7 or week.get("hard_limits", {}).get("min_rest_days"):
+            context["allowed_schedules"] = available_plan_offsets(week, weekdays, week["sessions_per_week"])
+            instructions += " Если переданы allowed_schedules, выбери day_offset занятий из одного списка."
     if detailed:
         profile=week['training_profile']
         context['goals']={key:(profile.get('primary_goal_text') or GOALS[key]) if key=='other' else GOALS[key] for key in [profile['primary_goal']]+profile.get('secondary_goals',[]) if key in GOALS}
@@ -501,6 +580,12 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
                               "evidence": [flagged]}]
         return handoff(result, "review_required", "Самочувствие требует проверки тренером.",
                        "Уточните самочувствие и примите решение вручную.")
+    conflict = schedule_question(week) if mode == "plan" else ""
+    if reports_current_pain(week.get("training_profile", {}).get("limitations", "")):
+        result["questions"] = ["Уточните, при каких движениях возникает боль и какие нагрузки допустимы."]
+        if conflict:
+            result["questions"].append(conflict)
+        return handoff(result, "review_required", "В анкете указана боль.", "Нужна проверка тренером.")
     if 'training_profile' in week:
         profile=TrainingProfile.model_validate(week['training_profile'])
         missing=profile.questions()
@@ -508,11 +593,10 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
             result['missing_fields']=list(missing)
             result['questions']=list(missing.values())
             return handoff(result,'needs_input','Для подробной программы заполните анкету спортсмена.','Дополните анкету в настройках карточки и повторите запрос.')
-    rest=week.get('hard_limits',{}).get('min_rest_days',0)
-    maximum=6//(rest+1)+1
-    if mode=='plan' and week['sessions_per_week']>maximum:
-        result['questions']=[f'С указанным отдыхом в 7 дней помещается не больше {maximum} занятий. Уточните частоту или дни отдыха.']
-        return handoff(result,'needs_input','Частота занятий несовместима с отдыхом.','Исправьте ограничения в карточке.')
+    if conflict:
+        result["missing_fields"] = ["schedule"]
+        result["questions"] = [conflict]
+        return handoff(result, "needs_input", "Расписание нужно уточнить.", "Измените условия в анкете.")
     required = {"goal": "Укажите основную цель подготовки в анкете."}
     if not week.get('training_profile'):
         required["training_context"] = "Укажите опыт, оборудование и ограничения в настройках карточки."
@@ -570,6 +654,8 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
                 return handoff(candidate, "needs_input" if review.verdict == "needs_input" else "review_required",
                                "Для черновика нужна проверка условий тренером.",
                                "Уточните отмеченные условия и запустите анализ снова. План не изменён.")
+    except StructuredResponseError as error:
+        raise ModelUnavailable("ИИ не вернул корректный черновик. Повторите попытку.") from error
     except TimeoutError as error:
         raise ModelUnavailable("Запрос ИИ превысил три минуты. Повторите позже. План не изменён.") from error
     except DraftConstraintError as error:

@@ -106,7 +106,7 @@ async def test_impossible_rest_days_are_rejected_without_llm(detailed_week,monke
     detailed_week['sessions_per_week']=7
     model=AsyncMock();monkeypatch.setattr(agent,'request_draft',model)
     result=await agent.build_report(detailed_week,'plan')
-    assert result['status']=='needs_input' and '4 занятий' in result['questions'][0]
+    assert result['status']=='needs_input' and '4 из 7 занятий' in result['questions'][0]
     model.assert_not_awaited()
 
 
@@ -208,3 +208,29 @@ async def test_custom_profile_fields_reach_generation_and_method_review(detailed
     await agent.review_method(detailed_week,dict(summary='Подготовка',signals=[],draft_sessions=[result],draft_adjustments=[]))
     review_context=json.loads(called.await_args.args[1][1]['content'])
     assert review_context['training_profile']['primary_goal_text']=='Подготовка к походу.'
+
+
+@pytest.mark.asyncio
+async def test_profile_complaint_and_impossible_explicit_schedule_return_explanations(detailed_week, monkeypatch):
+    draft = AsyncMock()
+    monkeypatch.setattr(agent, 'request_draft', draft)
+    detailed_week.update(
+        current_plan=[], analysis_date='2026-12-18', sessions_per_week=3,
+        coach_method='Первый цикл.\nДоступные дни: понедельник, среда пятница',
+        hard_limits={'min_rest_days': 2},
+    )
+    detailed_week['training_profile']['limitations'] = 'Болит левое колено'
+    complaint = await agent.build_report(detailed_week, 'plan')
+    assert complaint['status'] == 'review_required'
+    assert complaint['summary'] == 'В анкете указана боль.'
+    assert '2 из 3 занятий' in complaint['questions'][1]
+
+    detailed_week['training_profile']['limitations'] = 'Боли нет'
+    conflict = await agent.build_report(detailed_week, 'plan')
+    assert conflict['status'] == 'needs_input' and conflict['missing_fields'] == ['schedule']
+    assert 'Пн, Ср, Пт' in conflict['questions'][0]
+    draft.assert_not_awaited()
+
+    detailed_week['hard_limits']['min_rest_days'] = 1
+    allowed_days = agent.available_weekdays(detailed_week)
+    assert agent.available_plan_offsets(detailed_week, allowed_days, 3) == [(3, 5, 7)]

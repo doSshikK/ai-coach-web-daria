@@ -322,6 +322,10 @@ fieldset .help { margin-top: 8px; }
 .analysis-grid { grid-template-columns: minmax(250px, .87fr) minmax(0, 1.45fr); }
 .action-panel { background: #f0f5ff; border-color: #dce7fe; }
 .action-panel form { margin-top: 14px; }
+.ai-links, .analysis-buttons { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.ai-links { margin-top: 10px; }
+.analysis-history > article { margin-top: 12px; }
+.analysis-buttons > .button { min-width: 0; white-space: normal; }
 .analysis-mark { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 9px; color: #214b32; background: #d5e9cc; margin-bottom: 13px; font-size: 1.36rem; }
 .analysis-card-top { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .analysis-card h3 { margin-top: 13px; }

@@ -38,9 +38,16 @@ function confirmJournalNavigation() {
 function openLinkedDetails() {
   if (!location.hash) return;
   const target = document.getElementById(location.hash.slice(1));
-  if (target?.tagName === "DETAILS") target.open = true;
+  for (let section = target; section; section = section.parentElement) {
+    if (section.tagName === "DETAILS") section.open = true;
+  }
 }
 openLinkedDetails();
+document.addEventListener("invalid", event => {
+  for (let parent = event.target.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === "DETAILS") parent.open = true;
+  }
+}, true);
 window.addEventListener("hashchange", openLinkedDetails);
 document.addEventListener("click", event => {
   for (const menu of document.querySelectorAll(".profile-menu[open]")) {

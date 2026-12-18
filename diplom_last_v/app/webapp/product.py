@@ -988,7 +988,8 @@ def athlete_page(
                    WHERE athlete_id = %s ORDER BY id DESC LIMIT 20""", (athlete_id,),
             ))
         ]
-    return render(request, "athlete.html", **context)
+    status = 503 if getattr(request.state, "analysis_retry", None) else 200
+    return render(request, "athlete.html", status, **context)
 
 
 def csv_text(value: str) -> str:
@@ -1232,7 +1233,7 @@ def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, a
 
 @app.post("/athletes/{athlete_id}/analysis")
 async def run_analysis(
-    athlete_id: int, db: DB, account: Account,
+    request: Request, athlete_id: int, db: DB, account: Account,
     mode: Annotated[Literal["analysis", "plan"], Form()] = "analysis",
     request_notes: Annotated[str, Form(max_length=1600)] = "",
 ):
@@ -1255,8 +1256,9 @@ async def run_analysis(
         return redirect(profile_url(athlete_id,'analysis'),'analysis_cached')
     try:
         result = await build_report(request_week, mode)
-    except ModelUnavailable as error:
-        raise HTTPException(503, str(error)) from error
+    except ModelUnavailable:
+        request.state.analysis_retry = {"mode": mode, "notes": request_notes}
+        return athlete_page(request, athlete_id, db, account, tab="analysis")
     with store.write(db, athlete_id):
         current = store.snapshot(db, athlete_for(db, account, athlete_id), store.today())
         if store.fingerprint(current) != snapshot_hash:

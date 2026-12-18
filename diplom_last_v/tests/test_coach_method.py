@@ -160,3 +160,20 @@ async def test_timeout_does_not_return_partial_draft(week, monkeypatch):
     monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=TimeoutError))
     with pytest.raises(ModelUnavailable, match='три минуты'):
         await agent.build_report(week)
+
+
+@pytest.mark.asyncio
+async def test_groq_json_retry_uses_object_mode_and_validates_locally(monkeypatch):
+    monkeypatch.setenv('AI_COACH_LLM_PROVIDER', 'groq')
+    call = AsyncMock(side_effect=[
+        agent.StructuredResponseError('Неверный JSON.'),
+        '{"verdict":"passed","checks":[],"issues":[],"questions":[]}',
+    ])
+    monkeypatch.setattr(agent, 'groq_complete', call)
+    with pytest.raises(agent.ValidationError):
+        await agent.request_json(agent.MethodReview, [{'role': 'user', 'content': 'Пример'}])
+    first, second = call.await_args_list
+    assert first.args[2]['type'] == 'object'
+    assert 'json_object' not in first.kwargs
+    assert second.kwargs['json_object']
+    assert 'verdict' in second.args[1][0]['content']

@@ -209,7 +209,7 @@ def test_two_goal_fields_round_trip_and_keep_old_goal_checks_until_edited(signed
         assert week['training_profile']['primary_goal_text'] == fields['primary_goal_text']
         assert week['training_profile']['goal_outcome'] == ''
         assert week['training_profile']['secondary_goals'] == []
-    assert 'placeholder="Например: через 3 месяца сделать 5 подтягиваний без помощи"></textarea>' in coach.get(path).text
+    assert 'placeholder="Например: 5 подтягиваний через 3 месяца"></textarea>' in coach.get(path).text
     assert coach.post(path + '/profile', data={**fields, 'primary_goal_text': ' ', 'goal_outcome': 'Через месяц'}).status_code == 422
 
 

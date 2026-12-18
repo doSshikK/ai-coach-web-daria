@@ -109,7 +109,7 @@ def test_coach_approval_is_the_only_way_to_replace_a_workout(signed_in, monkeypa
 
     assert coach.post(f"{profile}/analysis").status_code == 200
     approved = coach.post(f"{profile}/analyses/2/review", data={"review": "approved"})
-    assert approved.status_code == 200 and "Подтверждён" in approved.text
+    assert approved.status_code == 200 and "Утверждено" in approved.text
     plan = athlete.get(f"{profile}?tab=plan").text
     assert "Лёгкая ходьба" in plan and "Спокойная ходьба" in plan and "Интервалы" not in plan
     assert coach.post(f"{profile}/analyses/2/review", data={"review": "approved"}).status_code == 200
@@ -301,8 +301,10 @@ def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signe
     assert updated.status_code == 200 and "Только ходьба" in updated.text
     assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 409
     model.side_effect = ValueError("Invalid model JSON")
-    failed = coach.post(f"{profile}/analysis")
+    failed = coach.post(f"{profile}/analysis", data={"request_notes": "Сохранить знакомые упражнения"})
     assert failed.status_code == 503 and "ИИ не вернул корректный черновик" in failed.text
+    assert "Сохранить знакомые упражнения</textarea>" in failed.text
+    assert "Invalid model JSON" not in failed.text and ">Проверить план</button>" in failed.text
     assert "Интервалы" in athlete.get(f"{profile}?tab=plan").text
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) AS count FROM analyses").fetchone()["count"] == 1
