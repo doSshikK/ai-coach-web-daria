@@ -1138,3 +1138,15 @@ main.welcome-frame { width:min(1200px,calc(100% - 64px)); padding-top:28px; padd
   .program-detail .program-table td[data-label]::before,.exercise-progress .program-table td[data-label]::before{content:attr(data-label);display:block;margin-bottom:5px;font-size:.75rem;color:var(--muted);}
   .program-detail .program-phase,.program-detail .program-phase th{display:block;padding:12px 0 0;border:0;}
 }
+
+.athlete-print { max-width: 860px; }
+.athlete-print :is(h1, section, article) { margin-top: 20px; }
+.athlete-print h1 { font-size: 2rem; }
+@media print {
+  :root { background: white; }
+  .athlete-print { width: 100%; padding: 0; }
+  .athlete-print .actions { display: none; }
+  .athlete-print :is(h1, h2, h3) { break-after: avoid; }
+  .athlete-print :is(tr, article) { break-inside: avoid; }
+  .athlete-print .program-table-wrap { overflow: visible; }
+}

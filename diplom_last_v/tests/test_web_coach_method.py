@@ -69,7 +69,7 @@ def test_weekly_notes_are_saved_with_report_and_do_not_leak_into_next_request(si
     assert generator.await_count == 2
 
 
-def test_changing_shared_method_expires_report_and_refresh_keeps_weekly_notes(signed_in, monkeypatch):
+def test_changing_shared_method_preserves_report_and_new_request_uses_new_method(signed_in, monkeypatch):
     coach, _, profile, today = signed_in
     monkeypatch.setattr(coach_agent, 'request_draft', AsyncMock(return_value=assessment(
         signals=[{'observation': 'Оценки из журнала.', 'dates': [str(today)]}], adjustments=[])))
@@ -77,10 +77,12 @@ def test_changing_shared_method_expires_report_and_refresh_keeps_weekly_notes(si
     coach.post(profile + '/analysis', data={'request_notes': notes})
     coach.post('/settings/coach-method', data={'coach_method': 'Новая сохранённая методика'})
     page = coach.get(profile + '?tab=analysis')
-    assert page.context['analyses'][0]['blocked_reason'] == 'stale'
-    assert 'name="request_notes" value="Вторник и суббота; без &#34;интервалов&#34;' in page.text
+    assert not page.context['analyses'][0]['blocked_reason']
     assert '<script>alert(1)</script>' not in page.text
-    assert coach.post(profile + '/analyses/1/review', data={'review': 'approved'}).status_code == 409
+    assert page.context['analyses'][0]['payload']['base_method'] == ''
+    updated = coach.post(profile + '/analysis', data={'request_notes': notes})
+    assert updated.context['analyses'][0]['payload']['base_method'] == 'Новая сохранённая методика'
+    assert updated.context['analyses'][0]['payload']['request_notes'] == notes
 
 
 def test_weekly_notes_cannot_override_safety_handoff(signed_in, monkeypatch):

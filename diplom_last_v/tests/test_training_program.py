@@ -203,7 +203,7 @@ async def test_custom_profile_fields_reach_generation_and_method_review(detailed
     assert context['training_profile']['additional_goals_text']=='Увереннее держать равновесие.'
     assert context['training_profile']['equipment_description']=='Гиря, резинки.'
     assert 'kettlebell' in context['training_profile']['equipment']
-    assert 'dumbbells' not in context['training_profile']['equipment']
+    assert 'dumbbells' in context['training_profile']['equipment']
     result=materialize(concrete,detailed_week)
     await agent.review_method(detailed_week,dict(summary='Подготовка',signals=[],draft_sessions=[result],draft_adjustments=[]))
     review_context=json.loads(called.await_args.args[1][1]['content'])
@@ -242,3 +242,37 @@ def test_generated_stretch_is_shortened_before_review(detailed_week, concrete):
     assert value['prescription']['exercises'][-1]['work_seconds'] == 60
     assert value['prescription']['time_adjustments']
     assert concrete.exercises[-1].work_seconds == 120
+
+
+def test_inventory_is_allocated_to_the_right_training_place():
+    from app.core.exercise_catalog import available_equipment, equipment_by_place, equipment_from_text, weekly_places
+
+    profile = TrainingProfile(
+        places=['gym', 'home'],
+        equipment_description='Дома — коврик, резинки, гантели 4 кг. В зале — стандартные тренажёры, блочная рама.',
+    ).model_dump()
+    inventory = equipment_by_place(profile)
+    assert inventory['home'] == {'bands', 'dumbbells'}
+    assert {'dumbbells', 'bench', 'cables', 'machines'} <= inventory['gym']
+    assert 'bands' not in inventory['gym']
+    assert equipment_from_text('Блочная рама') == ['cables']
+    assert 'cables' in available_equipment(profile)
+    assert weekly_places(profile, '') == ['gym', 'home']
+    assert weekly_places(profile, 'Тренировки дома.') == ['home']
+    assert weekly_places(profile, 'Тренировки в бассейне') == []
+
+
+def test_one_workout_cannot_combine_equipment_from_two_places():
+    profile = TrainingProfile(
+        places=['gym', 'home'],
+        equipment_description='Дома — резинки, в зале — стандартные тренажёры.',
+    ).model_dump()
+    workout = {'focus': 'Силовая подготовка', 'exercises': [
+        {'exercise_id': 'band_row'}, {'exercise_id': 'hip_thrust'},
+    ]}
+    with pytest.raises(agent.DraftConstraintError, match='одно место'):
+        agent.session_place(profile, workout, '')
+    workout['exercises'] = [{'exercise_id': 'hip_thrust'}, {'exercise_id': 'forearm_plank'}]
+    assert agent.session_place(profile, workout, '') == 'gym'
+    with pytest.raises(agent.DraftConstraintError, match='одно место'):
+        agent.session_place(profile, workout, 'занятия дома')

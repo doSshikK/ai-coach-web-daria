@@ -32,9 +32,9 @@
 </details>
 <details class="optional"><summary>Возраст, пол и замеры</summary>
 <div class="field-pair athlete-measurements">
-  <label>Возраст, лет<input name="age" type="number" min="1" max="120" inputmode="numeric" value="{{ p.get('age') or '' }}"></label>
+  <label>Возраст, лет<input name="age" type="number" min="14" max="90" inputmode="numeric" value="{{ p.get('age') or '' }}"></label>
   <label>Рост, см<input name="height_cm" type="number" min="40" max="260" inputmode="numeric" value="{{ p.get('height_cm') or '' }}"></label>
-  <label>Вес, кг<input name="weight_kg" type="number" min="4" max="700" step="0.1" inputmode="decimal" value="{{ p.get('weight_kg') or '' }}"></label>
+  <label>Вес, кг<input name="weight_kg" type="number" min="30" max="250" step="0.1" inputmode="decimal" value="{{ p.get('weight_kg') or '' }}"></label>
 </div>
 <label>Пол
   <select name="sex">
@@ -112,6 +112,18 @@
 {% endif %}
 {% endmacro %}
 
+{% macro wellbeing_details(log=none, label='Есть боль или дискомфорт') %}
+<label>Пульс, уд/мин<input name="pulse" type="number" min="1" max="300" inputmode="numeric" value="{{ log.pulse or '' if log else '' }}"></label>
+<label class="checkbox"><input type="checkbox" name="has_pain" value="true" {% if log and log.pain %}checked{% endif %}> {{ label }}</label>
+<div data-pain-details>
+  <div class="field-pair">
+    <label>Где болело<input name="pain_location" maxlength="100" value="{{ log.pain_location or '' if log else '' }}"></label>
+    <label>Сила боли от 1 до 10<input name="pain_intensity" type="number" min="1" max="10" inputmode="numeric" value="{{ log.pain_intensity or '' if log else '' }}"></label>
+  </div>
+  <label>Комментарий о боли<textarea name="pain" rows="2" maxlength="800">{{ log.pain if log else '' }}</textarea></label>
+</div>
+{% endmacro %}
+
 {% macro quick_workout_report(athlete_id, workout, csrf) %}
 <details class="optional workout-report" id="report-{{ workout.id }}">
   <summary>Отметить выполнение</summary>
@@ -130,8 +142,7 @@
         <label>Усталость от 1 до 10<input type="number" name="fatigue" min="1" max="10" inputmode="numeric"></label>
         <label>Качество сна от 1 до 10<input type="number" name="sleep_quality" min="1" max="10" inputmode="numeric"></label>
       </div>
-      <label class="checkbox"><input type="checkbox" name="has_pain" value="true"> Была боль или дискомфорт</label>
-      <label>Комментарий о боли<textarea name="pain" rows="2" maxlength="800"></textarea></label>
+      {{ wellbeing_details(label='Была боль или дискомфорт') }}
     </fieldset>
     <label>Заметки<textarea name="notes" rows="2" maxlength="800"></textarea></label>
     {{ exercise_results_fields(workout) }}

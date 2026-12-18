@@ -11,7 +11,7 @@ from app.webapp import product_store as store
 
 TABLES=('athletes','accounts','access_sessions','workouts','workout_logs','checkins','analyses')
 DEFAULTS={'training_context':'','coach_method':'','sessions_per_week':3,'session_minutes':45,
-          'ai_session_limit':None,'min_rest_days':0,'training_profile':{}}
+          'ai_session_limit':None,'min_rest_days':0,'training_profile':{},'training_paused':False}
 
 
 def canonical(rows):
@@ -42,8 +42,11 @@ def migrate(source: Path) -> dict:
     for entry in records['workout_logs']:
         entry.setdefault('submission_key',None)
         entry.setdefault('exercise_results',[])
+    for checkin in records['checkins']:
+        checkin.update(pain_location='', pain_intensity=None, pulse=None)
     for workout in records['workouts']:
         workout.setdefault('prescription',{})
+        workout.setdefault('publication_state','legacy')
     counts={table:len(rows) for table,rows in records.items()}
     store.initialize()
     with store.connection() as db, store.write(db):

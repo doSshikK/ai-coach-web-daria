@@ -1,0 +1,49 @@
+{% from 'program_parts.html' import program_table %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'План тренировок' if section == 'plan' else 'Отчёты и самочувствие' }} · AI Coach</title>
+  <link rel="stylesheet" href="/static/product.css?v={{ asset_versions['product.css'] }}">
+  <script src="/static/product.js?v={{ asset_versions['product.js'] }}" defer></script>
+</head>
+<body>
+<main class="frame athlete-print">
+  <div class="actions">
+    <a class="button secondary" href="/athletes/{{ athlete.id }}?tab={{ section }}">← Назад</a>
+    <button class="button primary" type="button" data-print>Печать / сохранить PDF</button>
+  </div>
+  <h1>{{ 'План тренировок' if section == 'plan' else 'Отчёты и самочувствие' }}</h1>
+  <p>{{ athlete.name }}</p>
+  {% if section == 'plan' %}
+  {% for workout in workouts %}
+  <section>
+    <h2>{{ workout.date|day }} · {{ workout.title }} · {{ workout.minutes }} мин</h2>
+    {% if workout.prescription %}{{ program_table(workout.prescription) }}{% else %}<p class="record-note">{{ workout.instructions }}</p>{% endif %}
+  </section>
+  {% else %}<p>Тренировок пока нет.</p>{% endfor %}
+  {% else %}
+  <section>
+    <h2>Тренировки за 30 дней</h2>
+    {% for item in journal %}
+    <article>
+      <h3>{{ item.date|day }} · {{ item.title }} · {{ item.status }}{% if item.rpe is not none %} · усилие {{ item.rpe }}/10{% endif %}</h3>
+      {% if item.notes %}<p class="record-note">{{ item.notes }}</p>{% endif %}
+      {% for entry in item.exercise_results %}
+      <p class="record-note">{{ exercise_by_id.get(entry.exercise_id, {}).get('name', entry.exercise_id) }} · {{ entry.completed_sets }} подх.{% if entry.repetitions is not none %} × {{ entry.repetitions }} повт.{% endif %}{% if entry.weight_kg is not none %} · {{ entry.weight_kg }} кг{% endif %}{% if entry.distance_m is not none %} · {{ entry.distance_m }} м{% endif %}{% if entry.work_seconds is not none %} · {{ entry.work_seconds }} сек{% endif %}</p>
+      {% endfor %}
+    </article>
+    {% else %}<p>Отчётов пока нет.</p>{% endfor %}
+  </section>
+  <section>
+    <h2>Самочувствие за 30 дней</h2>
+    {% for item in checkins %}
+    <article><h3>{{ item.date|day }} · усталость {{ item.fatigue }}/10 · сон {{ item.sleep_quality }}/10</h3>{% if item.pulse %}<p class="record-note">Пульс {{ item.pulse }} уд/мин</p>{% endif %}
+    {% if item.pain %}<p class="record-note">{{ item.pain_location }}{% if item.pain_intensity %} · {{ item.pain_intensity }}/10{% endif %} {{ item.pain }}</p>{% endif %}</article>
+    {% else %}<p>Отметок пока нет.</p>{% endfor %}
+  </section>
+  {% endif %}
+</main>
+</body>
+</html>

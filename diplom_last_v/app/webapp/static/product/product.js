@@ -1,5 +1,6 @@
 "use strict";
 document.body.classList.add("has-navigation-js");
+document.querySelector("[data-print]")?.addEventListener("click", () => window.print());
 const navigationToggle = document.querySelector("[data-nav-toggle]");
 navigationToggle?.addEventListener("click", () => {
   const sidebar = navigationToggle.closest(".sidebar");
@@ -143,12 +144,10 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
 }
 
 for (const group of document.querySelectorAll("[data-workout-wellbeing]")) {
-  const {fatigue, sleep_quality: sleep, has_pain: hasPain, pain} = group.closest("form").elements;
+  const {fatigue, sleep_quality: sleep, has_pain: hasPain, pulse} = group.closest("form").elements;
   function updateWellbeing() {
-    const required = Boolean(fatigue.value || sleep.value || hasPain.checked);
+    const required = Boolean(fatigue.value || sleep.value || hasPain.checked || pulse.value);
     fatigue.required = sleep.required = required;
-    pain.disabled = !hasPain.checked;
-    pain.closest("label").hidden = !hasPain.checked;
   }
   group.addEventListener("input", updateWellbeing);
   updateWellbeing();
@@ -171,9 +170,14 @@ for (const form of document.querySelectorAll("form[data-checkin]")) {
     url.hash = "checkin-form";
     window.location.assign(url);
   });
-  const hasPain = form.elements.has_pain;
-  const pain = form.elements.pain;
-  function updatePain() { pain.disabled = !hasPain.checked; }
+}
+
+for (const details of document.querySelectorAll("[data-pain-details]")) {
+  const hasPain = details.closest("form").elements.has_pain;
+  function updatePain() {
+    details.hidden = !hasPain.checked;
+    for (const field of details.querySelectorAll("input,textarea")) field.disabled = details.hidden;
+  }
   hasPain.addEventListener("change", updatePain);
   updatePain();
 }
@@ -324,6 +328,50 @@ for(const form of document.querySelectorAll('form[data-journal]')){
 const catalogueSearch=document.querySelector('[data-catalog-search]');
 catalogueSearch?.addEventListener('input',()=>{const query=catalogueSearch.value.toLocaleLowerCase().trim();for(const entry of document.querySelectorAll('[data-catalog-entry]'))entry.hidden=!entry.textContent.toLocaleLowerCase().includes(query);});
 
+const intakeDraftPrefix = "ai-coach:intake:";
+for (const form of document.querySelectorAll("form[data-intake-draft]")) {
+  const key = intakeDraftPrefix + form.dataset.intakeDraft;
+  const status = form.querySelector("[data-intake-draft-status]");
+  const fields = [...form.elements].filter(field =>
+    field.matches("input[name]:not([type=hidden]), textarea[name], select[name]"));
+  const values = () => fields.map(field => field.type === "checkbox" ? field.checked : field.value);
+  const base = JSON.stringify(values());
+  try {
+    if (form.dataset.saved === "true") sessionStorage.removeItem(key);
+    const draft = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (draft && draft.base === base && draft.values.length === fields.length) {
+      fields.forEach((field, index) => {
+        if (field.type === "checkbox") field.checked = draft.values[index];
+        else field.value = draft.values[index];
+      });
+      status.textContent = "Восстановлен черновик анкеты из этой вкладки.";
+      status.hidden = false;
+    }
+  } catch {
+    // The form remains usable when the browser blocks storage.
+  }
+  form.addEventListener("input", () => {
+    try {
+      sessionStorage.setItem(key, JSON.stringify({base, values: values()}));
+      status.textContent = "Черновик сохранён в этой вкладке.";
+      status.hidden = false;
+    } catch {
+      status.hidden = true;
+    }
+  });
+}
+for (const form of document.querySelectorAll('form[action="/logout"]')) {
+  form.addEventListener("submit", () => {
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith(intakeDraftPrefix)) sessionStorage.removeItem(key);
+      }
+    } catch {
+      // Storage is optional.
+    }
+  });
+}
+
 for (const group of document.querySelectorAll('[data-training-places]')) {
   const choices = [...group.querySelectorAll('input[type=checkbox]')];
   const other = group.querySelector('input[value=other]');
@@ -337,4 +385,29 @@ for (const group of document.querySelectorAll('[data-training-places]')) {
   };
   group.addEventListener('change', update);
   update();
+}
+
+for (const calendar of document.querySelectorAll("[data-draft-calendar]")) {
+  const form = calendar.querySelector("[data-move-draft-form]");
+  let dragged = null;
+  calendar.addEventListener("dragstart", event => {
+    dragged = event.target.closest("[data-move-draft]");
+    if (dragged) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", dragged.dataset.moveDraft);
+    }
+  });
+  calendar.addEventListener("dragend", () => { dragged = null; });
+  calendar.addEventListener("dragover", event => {
+    if (dragged && event.target.closest("[data-draft-day]")) event.preventDefault();
+  });
+  calendar.addEventListener("drop", event => {
+    const target = event.target.closest("[data-draft-day]");
+    if (!dragged || !target) return;
+    event.preventDefault();
+    if (target.contains(dragged)) return;
+    form.elements.workout_id.value = dragged.dataset.moveDraft;
+    form.elements.day.value = target.dataset.draftDay;
+    form.requestSubmit();
+  });
 }

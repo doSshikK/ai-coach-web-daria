@@ -40,7 +40,7 @@ def equipment_from_text(text, *, unavailable=False):
     """Recognize common equipment without discarding the trainer's full description."""
     normalized=text.lower().replace('ё','е')
     aliases={'dumbbells':r'гантел\w*', 'barbell':r'штанг\w*|гриф\w*',
-             'bench':r'скам\w*', 'cables':r'кроссовер\w*|блочн\w*\s+тренажер\w*|тягов\w*\s+блок\w*',
+             'bench':r'скам\w*', 'cables':r'кроссовер\w*|блочн\w*\s+(?:тренажер\w*|рам\w*|станци\w*)|тягов\w*\s+блок\w*',
              'machines':r'силов\w*\s+тренажер\w*', 'bands':r'резин\w*|эластичн\w*\s+лент\w*|эспандер\w*',
              'bike':r'велосипед\w*|велотренажер\w*', 'treadmill':r'бегов\w*\s+дорожк\w*',
              'board':r'плавательн\w*\s+доск\w*|доск\w*\s+для\s+плаван\w*', 'pool':r'бассейн\w*',
@@ -55,18 +55,80 @@ def equipment_from_text(text, *, unavailable=False):
     return found
 
 
-def available_equipment(profile):
+# Match location labels in ordinary inventory text such as «Дома — … В зале — …».
+PLACE_MARKER = re.compile(
+    r"(?<!\w)(дома|(?:в\s+)?(?:тренаж[её]рном\s+)?зал(?:е)?|на\s+улице|(?:в\s+)?бассейн(?:е)?|другое место)"
+    r"\s*[:—–-]\s*", re.IGNORECASE,
+)
+
+
+def location_label(text):
+    text = text.casefold()
+    if text == 'дома':
+        return 'home'
+    if 'зал' in text:
+        return 'gym'
+    if 'улице' in text:
+        return 'outdoors'
+    if 'бассейн' in text:
+        return 'pool'
+    return 'other'
+
+
+def equipment_by_place(profile):
     places = selected_places(profile)
-    equipment = set(profile.get('equipment', []))
     notes = profile.get('equipment_description', '')
-    if 'gym' in places:
-        missing = set(equipment_from_text(notes, unavailable=True))
-        standard_gym = 'стандартное оборудование' in notes.casefold()
-        if standard_gym or (not equipment and (not notes or missing and 'только' not in notes.casefold())):
-            equipment.update(GYM_EQUIPMENT - missing)
-    if 'pool' in places:
-        equipment.add('pool')
-    return equipment
+    markers = list(PLACE_MARKER.finditer(notes))
+    sections = {place: [] for place in places}
+    common = notes[:markers[0].start()] if markers else notes
+    for index, marker in enumerate(markers):
+        place = location_label(marker[1])
+        if place in sections:
+            end = markers[index + 1].start() if index + 1 < len(markers) else len(notes)
+            sections[place].append(notes[marker.end():end])
+
+    available = {}
+    for place, details in sections.items():
+        text = ' '.join((common, *details))
+        equipment = set(equipment_from_text(text)) if notes.strip() else set(profile.get('equipment', []))
+        missing = set(equipment_from_text(text, unavailable=True))
+        if place == 'gym' and not re.search(
+            r'\b(?:только|лишь|без оборудования|оборудования нет)\b', text, re.IGNORECASE,
+        ):
+            equipment.update(GYM_EQUIPMENT)
+        if re.search(r'\b(?:нет тренаж[её]ров|без тренаж[её]ров|тренаж[её]ров нет)\b', text, re.IGNORECASE):
+            missing.update({'machines', 'cables', 'bike', 'treadmill'})
+        if place == 'pool':
+            equipment.add('pool')
+        available[place] = equipment - missing
+    return available
+
+
+def available_equipment(profile):
+    by_place = equipment_by_place(profile)
+    return set().union(*by_place.values()) if by_place else set(profile.get('equipment', []))
+
+
+def weekly_places(profile, notes):
+    """Recognize unambiguous single-place requests and leave richer schedules to the model."""
+    match = re.fullmatch(
+        r"\s*(?:(?:на этой неделе\s+)?(?:все\s+)?(?:занятия|тренировки)\s+)?"
+        r"(?:только\s+)?(дома|в\s+зале|в\s+тренаж[её]рном\s+зале|на\s+улице|в\s+бассейне)[.!]?\s*",
+        notes or '', re.IGNORECASE,
+    )
+    places = selected_places(profile)
+    if match:
+        choice = location_label(match[1])
+        return [choice] if choice in places else []
+    return places
+
+
+def exercise_places(exercise, by_place):
+    return [
+        place for place, equipment in by_place.items()
+        if set(exercise['equipment']) <= equipment
+        and (exercise['id'] != 'easy_run' or place == 'outdoors' or 'treadmill' in equipment)
+    ]
 
 
 def item(key, name, mode, targets, technique, equipment=(), activity='fitness', tags=(), sides=1, tempo=3):
@@ -92,7 +154,9 @@ CATALOG = [
  item('db_row','Тяга гантели с опорой','reps',('back','muscle_gain'), 'Одна рука на устойчивой скамье, тяните гантель к тазу без разворота корпуса; обе стороны.',('dumbbells','bench'),sides=2),
  item('lat_pulldown','Тяга верхнего блока к груди','reps',('back','muscle_gain'), 'Тяните рукоять перед собой к верхней части груди, без рывка и запрокидывания корпуса.',('cables',)),
  item('bird_dog','Птица-собака','reps',('back','whole_body'), 'На четвереньках вытяните противоположные руку и ногу; таз неподвижен. Выполните обе стороны.',sides=2,tempo=4),
- item('dead_bug','Поочерёдное опускание руки и ноги лёжа','reps',('whole_body','back'), 'Лёжа на спине, медленно опускайте противоположные руку и ногу, сохраняя контроль поясницы.',sides=2,tempo=4),
+ item('dead_bug','Поочерёдное опускание руки и ноги лёжа','reps',('whole_body','back','core'), 'Лёжа на спине, медленно опускайте противоположные руку и ногу, сохраняя контроль поясницы.',sides=2,tempo=4),
+ item('forearm_plank','Планка на предплечьях','time',('core',), 'Опирайтесь на предплечья, держите корпус ровно и дышите свободно.'),
+ item('side_lying_abduction','Отведение бедра лёжа на боку','reps',('glutes','legs'), 'Лягте на бок и плавно поднимайте верхнюю ногу, удерживая таз неподвижно.',sides=2),
  item('wall_pushup','Отжимания от стены','reps',('whole_body','muscle_gain'), 'Ладони на стене, корпус прямой; сгибайте локти и плавно отталкивайтесь.'),
  item('incline_pushup','Отжимания от высокой скамьи','reps',('whole_body','muscle_gain'), 'Устойчивая опора, корпус прямой, локти направлены назад и в стороны.',('bench',)),
  item('db_press','Жим гантелей лёжа','reps',('whole_body','muscle_gain'), 'На скамье, стопы на полу; опускайте гантели подконтрольно, поднимайте без рывка.',('dumbbells','bench')),

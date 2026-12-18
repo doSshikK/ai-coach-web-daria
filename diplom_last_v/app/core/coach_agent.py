@@ -17,7 +17,10 @@ from app.core.weekly import OLLAMA_CHAT_URL, ModelUnavailable
 from app.core.llm_settings import GROQ_BACKUP_MODELS, settings, model_label
 from app.core.groq_api import complete as groq_complete
 from app.core.groq_api import GroqRateLimited, StructuredResponseError
-from app.core.exercise_catalog import GOALS, eligible, available_equipment, selected_places, exercise_exclusions
+from app.core.exercise_catalog import (
+    BY_ID, GOALS, PLACE_MARKER, PLACES, available_equipment, eligible, equipment_by_place,
+    exercise_exclusions, exercise_places, location_label, selected_places, weekly_places,
+)
 from app.core.training_profile import BODY_CIRCUMFERENCES, TrainingProfile
 from app.core.training_program import DetailedSession, DetailedAdjustment, materialize, fit_program, verify_goal_coverage, validate_saved_prescription
 
@@ -46,8 +49,8 @@ def verify_rest_days(week: dict, sessions: list[dict]) -> None:
     rest = week.get("hard_limits", {}).get("min_rest_days", 0)
     days = [date.fromisoformat(item["date"]) for item in sessions]
     adjacent = [date.fromisoformat(item["date"]) for item in week.get("adjacent_sessions", [])]
-    if rest and (any(abs((day - neighbour).days) <= rest for day in days for neighbour in adjacent)
-                 or any(abs((day - other).days) <= rest for index, day in enumerate(days) for other in days[index + 1:])):
+    if (any(abs((day - neighbour).days) <= rest for day in days for neighbour in adjacent)
+            or any(abs((day - other).days) <= rest for index, day in enumerate(days) for other in days[index + 1:])):
         raise DraftConstraintError(f"Между занятиями требуется не меньше {rest} полных дней отдыха.")
 
 
@@ -108,6 +111,21 @@ def reports_current_pain(text: str) -> bool:
     ))
 
 
+def session_place(profile: dict, prescription: dict, notes: str) -> str:
+    allowed = weekly_places(profile, notes)
+    inventory = {key: items for key, items in equipment_by_place(profile).items() if key in allowed}
+    possible = set(inventory)
+    for entry in prescription['exercises']:
+        possible.intersection_update(exercise_places(BY_ID[entry['exercise_id']], inventory))
+    match = PLACE_MARKER.match(prescription['focus'])
+    declared = location_label(match[1]) if match else prescription.get('place')
+    if declared and declared not in possible:
+        raise DraftConstraintError("Инвентарь занятия недоступен в указанном месте. Подберите упражнения для этого места.")
+    if not possible:
+        raise DraftConstraintError("Для упражнений одного занятия нужно выбрать одно место с подходящим инвентарём.")
+    return declared or next(place for place in allowed if place in possible)
+
+
 def verify_report_limits(week: dict, result: dict) -> None:
     if result.get("draft_sessions"):
         allowed = available_weekdays({**week, "request_notes": result.get("request_notes", week.get("request_notes", ""))})
@@ -122,6 +140,8 @@ def verify_report_limits(week: dict, result: dict) -> None:
                 rebuilt=validate_saved_prescription({**data,'title':session['title'],'reason':session['reason']},week)
             except ValueError as error:
                 raise DraftConstraintError(str(error)) from error
+            if data.get('place'):
+                session_place(week['training_profile'], data, result.get('request_notes') or week.get('request_notes', ''))
             if (rebuilt['minutes'],rebuilt['instructions']) != (session['minutes'],session['instructions']):
                 raise DraftConstraintError('Описание или время не соответствует упражнениям черновика.')
     if result.get("draft_sessions"):
@@ -241,7 +261,10 @@ def model_context(week: dict) -> dict:
             exclude={'sex', *BODY_CIRCUMFERENCES},
         )
         profile['equipment']=sorted(available_equipment(profile))
-        profile['places'] = selected_places(profile)
+        inventory = equipment_by_place(profile)
+        allowed = weekly_places(profile, week.get('request_notes', ''))
+        profile['equipment_by_place'] = {place: sorted(items) for place, items in inventory.items() if place in allowed}
+        profile['places'] = allowed
         profile['excluded_exercises'] = exercise_exclusions(profile)
         profile.pop('place', None)
         context['training_profile']={key:value for key,value in profile.items()
@@ -261,7 +284,7 @@ def compact_session(session):
         return session
     fields=('exercise_id','phase','sets','repetitions','work_seconds','distance_m','rest_seconds','effort')
     return {key:session[key] for key in ('session_id','date','title','minutes','reason') if key in session} | {
-        'focus':session['prescription']['focus'],
+        'focus':session['prescription']['focus'], 'place':session['prescription'].get('place'),
         'exercises':[{key:entry[key] for key in fields} for entry in session['prescription']['exercises']]}
 
 
@@ -406,9 +429,14 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             'Если primary_goal=other, основная цель — primary_goal_text; additional_goals_text содержит другие задачи своими словами. '
             'place_description уточняет место. equipment_description описывает доступный инвентарь и условия. '
             'excluded_exercises — обязательные текстовые исключения. Не назначай перечисленные упражнения и движения под другим названием или в другой разновидности. '
-            'places — доступные места занятий. Если выбрано несколько, для каждого занятия укажи место в focus. Подбирай инвентарь именно для этого места и соблюдай указания тренера по дням. '
-            'Для gym без уточнений доступно стандартное оборудование зала. Не требуй отмечать его повторно. '
-            'Не подменяй нестандартную цель ближайшим пунктом списка. Если каталога или исходных возможностей недостаточно, задай конкретный вопрос тренеру вместо нерелевантной программы. '
+            'equipment_by_place — доступный инвентарь по местам. В строке упражнения places указаны допустимые места. '
+            'Одно занятие проходит в одном месте, выбирай его самостоятельно из доступных. Начинай focus с «В зале:», «Дома:», «На улице:» или «В бассейне:» по месту. '
+            'Выбрать несколько мест в анкете означает доступность, распределять занятия между всеми местами необязательно. '
+            'Стандартный зал включает гантели, скамью и блочные и силовые тренажёры, с учётом явных исключений. '
+            'Точные модели тренажёров, рабочие веса и список упражнений от тренера не нужны. При отсутствии конкретного снаряда выбери подходящее упражнение из каталога. '
+            'Для первого силового плана без исходных замеров ориентируйся на уровень и умеренное усилие. '
+            'Запись «нет» в limitations означает отсутствие указанных жалоб и ограничений. Исключения движений не означают боль или диагноз. '
+            'Не подменяй нестандартную цель ближайшим пунктом списка. Задавай вопросы о препятствии, только если подобрать упражнения по каталогу и условиям действительно нельзя. '
             'Для роста ягодиц, спины или ног выбирай соответствующие силовые движения; для гибкости — конкретные упражнения на подвижность. '
             'Для цели whole_body, а также основной muscle_gain или fat_loss в ОСНОВНОЙ части недели обязательны все три группы: '
             'ноги/таз (glute_bridge, hip_thrust, db_rdl, box_squat, goblet_squat, reverse_lunge, kb_deadlift или kb_goblet_squat), '
@@ -442,13 +470,22 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
     context = model_context(week)
     if mode == "plan":
         weekdays = available_weekdays(week)
-        if len(weekdays) < 7 or week.get("hard_limits", {}).get("min_rest_days"):
+        if len(weekdays) < 7 or week.get("hard_limits", {}).get("min_rest_days") or week.get("adjacent_sessions"):
             context["allowed_schedules"] = available_plan_offsets(week, weekdays, week["sessions_per_week"])
             instructions += " Если переданы allowed_schedules, выбери day_offset занятий из одного списка."
     if detailed:
         profile=week['training_profile']
         context['goals']={key:(profile.get('primary_goal_text') or GOALS[key]) if key=='other' else GOALS[key] for key in [profile['primary_goal']]+profile.get('secondary_goals',[]) if key in GOALS}
-        context['exercise_catalog']=catalog_table(eligible(week['training_profile']),('id','name','mode','targets','sides','seconds_per_rep','activity'))
+        inventory = equipment_by_place(profile)
+        allowed = weekly_places(profile, week.get('request_notes', ''))
+        inventory = {place: items for place, items in inventory.items() if place in allowed}
+        candidates = [
+            {**exercise, 'places': exercise_places(exercise, inventory)} for exercise in eligible(profile)
+        ]
+        context['exercise_catalog'] = catalog_table(
+            [exercise for exercise in candidates if exercise['places']],
+            ('id', 'name', 'mode', 'targets', 'sides', 'seconds_per_rep', 'activity', 'places'),
+        )
     if revision:
         context["revision"] = revision
     messages=[{"role":"system","content":instructions},
@@ -483,7 +520,9 @@ async def review_method(week: dict, result: dict) -> MethodReview:
         "основную цель primary_goal_text, результат goal_outcome и другие задачи, если заданы. "
         "Проверь, что каждое упражнение и его техника соблюдают текстовые исключения excluded_exercises, даже если названы иначе. "
         "Проверь состав всей недели, доступные дни, чередование и условные правила по журналу. "
-        "Если выбрано несколько places, сверь указанное в focus место и инвентарь каждого предложенного занятия. "
+        "Сверь place каждого занятия с equipment_by_place. Места в анкете обозначают доступность, использовать все не требуется. "
+        "Подтверждённое стандартное оборудование зала и упражнения из каталога не требуют дополнительного уточнения. "
+        "Если в limitations указано «нет», не предполагай жалобы по списку исключённых движений. "
         "Даты и дни недели бери из planning_calendar. Проверяй фактические даты, не верь словам summary. "
         "Если требуется техника + непрерывное + комбинированное занятие, два технических занятия "
         "без непрерывного не подходят. Если запрещены максимальные попытки, "
@@ -549,6 +588,10 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
                 verify_session_title(item)
             if fields['minutes'] > week["session_minutes"]:
                 raise DraftConstraintError("Превышено доступное время занятия.")
+            if isinstance(item, DetailedSession) and selected_places(week['training_profile']):
+                fields['prescription']['place'] = session_place(
+                    week['training_profile'], fields['prescription'], week.get('request_notes', ''),
+                )
             result["draft_sessions"].append({
                 **fields,
                 "date": (date.fromisoformat(week["analysis_date"]) + timedelta(days=item.day_offset)).isoformat(),
@@ -627,6 +670,10 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
             result["questions"].append(question)
     if result["questions"]:
         return handoff(result, "needs_input", "Для персонального черновика нужны данные.", "Дополните карточку и повторите запрос.")
+    if (mode == 'plan' and week.get('training_profile')
+            and not weekly_places(week['training_profile'], week.get('request_notes', ''))):
+        result['questions'] = ['Место в указаниях на неделю недоступно по анкете. Проверьте места занятий.']
+        return handoff(result, 'needs_input', 'Уточните место занятий.', 'Обновите указания или анкету.')
     if mode == "plan" and week["current_plan"]:
         result["questions"] = ["На следующие 7 дней уже есть занятия. Используйте анализ для их корректировки."]
         return handoff(result, "needs_input", "План на неделю уже существует.", "Запустите анализ недели.")
@@ -649,6 +696,18 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
                     revision = {"issues": [str(error)], "previous_draft": draft.model_dump(mode="json")}
                     continue
                 if candidate["status"] != "draft_ready":
+                    profile = week.get('training_profile', {})
+                    if (not attempt and mode == 'plan' and candidate['questions']
+                            and set(selected_places(profile)) & {'gym', 'home'}
+                            and re.fullmatch(r'нет[.!]?', profile.get('limitations', '').strip().casefold())
+                            and not any(record.get('notes') for record in week['training_log'])):
+                        revision = {"issues": [
+                            "Перепроверь, действительно ли нужно уточнение. Для зала и дома инвентарь "
+                            "уже задан в equipment_by_place и в каталоге. При отсутствии указанных жалоб "
+                            "соблюдай исключения упражнений и подготовь черновик, если это возможно. "
+                            "Если есть реальная причина передачи тренеру, сохрани её."
+                        ]}
+                        continue
                     return candidate
                 try:
                     review = await review_method(week, candidate)

@@ -365,3 +365,50 @@ def test_body_measurements_are_shared_with_coach_and_omitted_from_model_context(
     intake = athlete.get(path + '?tab=intake').text
     assert 'value="female" selected' not in intake and 'value="72.5"' not in intake
     assert re.search(r'name="upper_arm_cm"[^>]+value="29\.0"', intake)
+
+
+def test_single_workout_can_be_sent_without_replacing_existing_plan(signed_in, monkeypatch):
+    coach, athlete, path, _ = signed_in
+    complete_profile(coach, path)
+    generator = AsyncMock(return_value=agent.DetailedWeekPlan(
+        needs_review=False, summary='Черновик занятия.', signals=[], questions=[],
+        sessions=[DetailedSession(day_offset=3, title='Тренировка с нуля', focus='Контроль корпуса.',
+                                  reason='Спокойное знакомство с упражнениями.', exercises=exercises())],
+    ))
+    monkeypatch.setattr(agent, 'request_draft', generator)
+    draft = coach.post(path + '/analysis', data={'mode': 'single'})
+    assert draft.status_code == 200 and 'Отправить тренировку' in draft.text
+    week = generator.await_args.args[0]
+    assert week['sessions_per_week'] == 1 and len(week['adjacent_sessions']) == 1
+    assert 'Тренировка с нуля' not in athlete.get(path + '?tab=plan').text
+    analysis_id = re.search(r'/analyses/(\d+)/review', draft.text).group(1)
+    session = draft.context['analyses'][0]['payload']['draft_sessions'][0]
+    edit_path = path + f'/analyses/{analysis_id}/sessions'
+    data = dict(day=session['date'], session_date=session['date'], title='Правка тренера',
+                minutes=session['minutes'], prescription_focus='Укрепление корпуса',
+                prescription_json=json.dumps([entry.model_dump() for entry in exercises()]))
+    assert athlete.post(edit_path, data=data).status_code == 403
+    edited = coach.post(edit_path, data=data)
+    assert edited.status_code == 200
+    payload = edited.context['analyses'][0]['payload']
+    assert payload['original_sessions'][0]['title'] == 'Тренировка с нуля'
+    assert payload['draft_edits'][0]['after']['title'] == 'Правка тренера'
+    assert 'Правка тренера' not in athlete.get(path + '?tab=plan').text
+    assert coach.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 200
+    plan = athlete.get(path + '?tab=plan').text
+    assert 'Правка тренера' in plan and 'Интервалы' in plan
+
+
+def test_intake_history_records_athlete_changes_and_stays_private(signed_in):
+    coach, athlete, path, _ = signed_in
+    fields = dict(activity='auto', primary_goal='other', primary_goal_text='Укрепить мышцы корпуса',
+                  places=['', 'home'], level='beginner', limitations='Нет жалоб.',
+                  equipment_description='Гантели 4 кг', weight_kg='68,4')
+    assert athlete.post(path + '/intake', data=fields).status_code == 200
+    assert 'История анкеты' in coach.get(path).text
+    assert 'Анкета изменена' in coach.get('/').text
+    assert 'История анкеты' not in athlete.get(path).text
+    with store.connection() as db:
+        history = db.execute('SELECT changed_by, current FROM athlete_intake_versions').fetchone()
+        assert history['changed_by'] == 'athlete'
+        assert history['current']['training_profile']['weight_kg'] == 68.4

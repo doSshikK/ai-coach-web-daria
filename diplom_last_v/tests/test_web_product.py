@@ -508,7 +508,7 @@ def test_planned_workout_report_saves_completion_and_wellbeing_together(signed_i
     data = {
         'workout_id': 2, 'day': today.isoformat(), 'from_plan': 'true',
         'rpe': 6, 'status': 'Выполнено', 'fatigue': 7, 'has_pain': 'true',
-        'pain': 'Появился дискомфорт после упражнения.',
+        'pain': 'Появился дискомфорт после упражнения.', 'pain_location': 'Колено', 'pain_intensity': 6, 'pulse': 128,
     }
     assert coach.post(f'{profile}/journal', data={**data, 'sleep_quality': 8}).status_code == 403
     assert athlete.post(f'{profile}/journal', data={**data, 'workout_id': 1, 'sleep_quality': 8}).status_code == 422
@@ -523,11 +523,12 @@ def test_planned_workout_report_saves_completion_and_wellbeing_together(signed_i
     assert 'id="report-2"' not in saved.text and 'Открыть отчёт' in saved.text
 
     duplicate = athlete.post(f'{profile}/journal', data={
-        **data, 'rpe': 8, 'fatigue': 10, 'sleep_quality': 2, 'pain': 'Другая запись',
+        **data, 'rpe': 8, 'fatigue': 10, 'sleep_quality': 2, 'pain': 'Другая запись', 'pulse': 160,
     })
     assert 'Отчёт об этой тренировке уже сохранён.' in duplicate.text
     second = athlete.post(f'{profile}/journal', data={
         **data, 'workout_id': 3, 'fatigue': 6, 'sleep_quality': 9, 'pain': '', 'has_pain': 'false',
+        'pulse': '', 'pain_location': '', 'pain_intensity': '',
     })
     assert second.status_code == 200
     with store.connection() as db:
@@ -538,6 +539,9 @@ def test_planned_workout_report_saves_completion_and_wellbeing_together(signed_i
 
     journal = coach.get(f'{profile}?tab=journal')
     assert 'Первое тестовое занятие' in journal.text and data['pain'] in journal.text
+    rows = list(csv.DictReader(io.StringIO(coach.get(f'{profile}/journal.csv').content.decode('utf-8-sig')), delimiter=';'))
+    wellbeing = next(row for row in rows if row['Тип'] == 'Самочувствие')
+    assert (wellbeing['Где болело'], wellbeing['Сила боли'], wellbeing['Пульс, уд/мин']) == ('Колено', '6', '128')
 
 
 def test_past_planned_workout_still_has_report_action(signed_in):
@@ -556,3 +560,71 @@ def test_past_planned_workout_still_has_report_action(signed_in):
             'date': yesterday, 'status': 'Пропущено', 'rpe': None,
         }
         assert db.execute('SELECT date FROM checkins').fetchall() == [{'date': today.isoformat()}]
+
+
+def test_pausing_blocks_generation_and_revoking_invalidates_invitation(signed_in, monkeypatch):
+    coach, athlete, path, _ = signed_in
+    generation = AsyncMock()
+    monkeypatch.setattr(product, 'build_report', generation)
+    assert athlete.post(path + '/pause', data={'paused': 'true'}).status_code == 403
+    assert coach.post(path + '/pause', data={'paused': 'true'}).status_code == 200
+    analysis = coach.post(path + '/analysis', data={'mode': 'single'})
+    assert analysis.status_code == 200 and 'Генерация тренировок на паузе' in analysis.text
+    generation.assert_not_awaited()
+    assert coach.post(path + '/pause', data={'paused': 'false'}).status_code == 200
+
+    pending = coach.post('/athletes', data={'name': 'Тестовый Новичок'}).url.path
+    invitation = coach.post(pending + '/invite')
+    code = re.search(r'id="invite-code" readonly value="([^"]+)"', invitation.text).group(1)
+    assert coach.post(pending + '/invite/revoke').status_code == 200
+    with BrowserClient(product.app, base_url="http://localhost") as invited:
+        result = invited.post('/activate', data={
+            'name': 'Тестовый Новичок', 'code': code, 'login': 'revoked-code',
+            'password': 'test-new-passphrase',
+        })
+        assert result.status_code == 400
+        assert 'Код недействителен' in result.text
+
+
+def test_coach_can_copy_and_reuse_own_workout_template(signed_in):
+    coach, athlete, path, today = signed_in
+    day = str(today + timedelta(days=2))
+    assert athlete.post(path + '/workouts/1/template').status_code == 403
+    assert coach.post(path + '/workouts/1/template').status_code == 200
+    assert coach.post(path + '/workouts/1/copy', data={'day': day}).status_code == 200
+    assert coach.post(path + '/workout-templates', data={'day': day, 'template_id': 1}).status_code == 200
+    with BrowserClient(product.app, base_url="http://localhost") as other_coach:
+        other_coach.post('/register', data=dict(name='Второй Тренер', login='other-template',
+                                               password='other-template-passphrase'))
+        other = other_coach.post('/athletes', data={'name': 'Тестовый Новичок'}).url.path
+        assert other_coach.post(other + '/workout-templates', data={'day': day, 'template_id': 1}).status_code == 404
+    with store.connection() as db:
+        assert db.execute('SELECT COUNT(*) AS n FROM workouts WHERE title = %s', ('Интервалы',)).fetchone()['n'] == 3
+
+
+def test_manual_draft_is_private_until_sent_and_can_be_archived(signed_in):
+    coach, athlete, path, today = signed_in
+    first = str(today + timedelta(days=2))
+    moved = str(today + timedelta(days=3))
+    created = coach.post(path + '/workouts', data={
+        'day': first, 'minutes': 25, 'title': 'Ручной черновик', 'draft': 'true',
+    })
+    assert 'Ручной черновик' in created.text
+    workout_id = int(created.url.fragment.split('-')[1])
+    assert 'Ручной черновик' not in athlete.get(path + '?tab=plan').text
+    assert 'Ручной черновик' not in athlete.get(path + '/plan.csv').text
+    assert 'Ручной черновик' not in athlete.get(path + '/print/plan').text
+    assert 'Лёгкий бег' in athlete.get(path + '/print/journal').text
+
+    move = path + '/workout-draft/move'
+    assert athlete.post(move, data={'day': moved, 'workout_id': workout_id}).status_code == 403
+    assert coach.post(move, data={'day': moved, 'workout_id': workout_id}).status_code == 200
+    pub = path + f'/workouts/{workout_id}/publication'
+    assert coach.post(pub, data={'action': 'send'}).status_code == 200
+    assert f'{moved};Ручной черновик;' in athlete.get(path + '/plan.csv').text
+    assert 'Ручной черновик' in athlete.get(path + '/print/plan').text
+    assert 'Ручной черновик' in athlete.get(path + '?tab=plan').text
+    assert coach.post(move, data={'day': first, 'workout_id': workout_id}).status_code == 409
+    assert coach.post(pub, data={'action': 'archive'}).status_code == 200
+    assert 'Ручной черновик' not in athlete.get(path + '?tab=plan').text
+    assert 'Архив (1)' in coach.get(path + '?tab=plan').text
