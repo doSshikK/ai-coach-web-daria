@@ -298,21 +298,6 @@ for(const form of document.querySelectorAll('form[data-journal]')){
 const catalogueSearch=document.querySelector('[data-catalog-search]');
 catalogueSearch?.addEventListener('input',()=>{const query=catalogueSearch.value.toLocaleLowerCase().trim();for(const entry of document.querySelectorAll('[data-catalog-entry]'))entry.hidden=!entry.textContent.toLocaleLowerCase().includes(query);});
 
-for (const select of document.querySelectorAll('select[name=activity]')) {
-  const field=select.form.querySelector(`[data-custom-field="${select.name}"]`);
-  if (!field) continue;
-  const update=()=>{
-    const active=select.value==='other';
-    field.hidden=!active;
-    for (const input of field.querySelectorAll('input, textarea')) {
-      input.disabled=!active;
-      input.required=active;
-    }
-  };
-  select.addEventListener('change',update);
-  update();
-}
-
 for (const group of document.querySelectorAll('[data-training-places]')) {
   const choices = [...group.querySelectorAll('input[type=checkbox]')];
   const other = group.querySelector('input[value=other]');

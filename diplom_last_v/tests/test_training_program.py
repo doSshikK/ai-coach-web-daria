@@ -150,6 +150,19 @@ def test_general_distance_metrics_support_any_reference_distance(detailed_week):
     assert value['minutes']==18
 
 
+def test_goal_driven_profile_can_use_pool_with_distance_metrics():
+    from app.core.exercise_catalog import eligible
+
+    profile = TrainingProfile(activity='auto', primary_goal='other',
+                              primary_goal_text='Проплывать 400 м кролем',
+                              level='beginner', places=['pool'], limitations='Нет.')
+    assert 'crawl' not in {e['id'] for e in eligible(profile.model_dump())}
+    profile.pace_distance_m = 100
+    profile.pace_seconds = 160
+    profile.continuous_distance_m = 100
+    assert 'crawl' in {e['id'] for e in eligible(profile.model_dump())}
+
+
 def test_free_equipment_is_retained_and_controls_available_exercises():
     from app.core.exercise_catalog import eligible
     p=TrainingProfile(primary_goal='other',primary_goal_text='Подготовиться к походу с рюкзаком.',place='home',

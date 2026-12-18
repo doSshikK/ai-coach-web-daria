@@ -3,7 +3,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 from app.core.exercise_catalog import (
-    GOALS, EQUIPMENT, MOVEMENTS, PLACES, equipment_from_text, available_equipment, selected_places,
+    EXCLUSION_TEXT_LENGTH, GOALS, EQUIPMENT, MOVEMENTS, PLACES,
+    equipment_from_text, available_equipment, selected_places,
 )
 
 
@@ -29,7 +30,7 @@ def profile_goal_fields(athlete):
 
 class TrainingProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    activity: Literal['fitness','running','swimming','cycling','other'] = 'fitness'
+    activity: Literal['auto','fitness','running','swimming','cycling','other'] = 'fitness'
     activity_description: str = Field(default='', max_length=160)
     primary_goal: str = Field(default='', max_length=40)
     primary_goal_text: str = Field(default='', max_length=PRIMARY_GOAL_LENGTH)
@@ -44,6 +45,7 @@ class TrainingProfile(BaseModel):
     equipment_description: str = Field(default='', max_length=800)
     limitations: str = Field(default='', max_length=800)
     excluded_movements: list[str] = Field(default_factory=list, max_length=4)
+    excluded_exercises: str | None = Field(default=None, max_length=EXCLUSION_TEXT_LENGTH)
     preferences: str = Field(default='', max_length=800)
     baseline: str = Field(default='', max_length=800)
     pace_distance_m: int | None = Field(default=None, ge=1, le=100000)

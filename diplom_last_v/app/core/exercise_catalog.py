@@ -1,5 +1,7 @@
 """Small, explicit exercise vocabulary; prescriptions are individual, not catalogue defaults."""
 
+import re
+
 GOALS = {'glutes':'Развить ягодичные мышцы','back':'Укрепить мышцы спины','legs':'Развить мышцы ног',
          'flexibility':'Улучшить гибкость','whole_body':'Укрепить всё тело','muscle_gain':'Увеличить мышечную массу',
          'endurance':'Повысить выносливость','fat_loss':'Снизить долю жира','other':'Другая цель'}
@@ -12,6 +14,7 @@ EQUIPMENT = {'dumbbells':'Гантели','barbell':'Штанга','bench':'Ус
 EQUIPMENT.update({'kettlebell':'Гиря','pullup_bar':'Турник','suspension':'Петли для тренировок'})
 MOVEMENTS = {'impact':'Прыжки и ударная нагрузка','knee_flexion':'Приседания и выпады',
              'overhead':'Жимы над головой','hip_hinge':'Наклоны с отягощением'}
+EXCLUSION_TEXT_LENGTH = 800
 
 GYM_EQUIPMENT = {'dumbbells','barbell','bench','cables','machines','bike','treadmill'}
 
@@ -24,9 +27,17 @@ def selected_places(profile):
     return [place] if place else []
 
 
+def exercise_exclusions(profile):
+    text = profile.get('excluded_exercises')
+    if text is not None:
+        return text
+    return '\n'.join(
+        MOVEMENTS[key] for key in profile.get('excluded_movements', []) if key in MOVEMENTS
+    )
+
+
 def equipment_from_text(text, *, unavailable=False):
     """Recognize common equipment without discarding the trainer's full description."""
-    import re
     normalized=text.lower().replace('ё','е')
     aliases={'dumbbells':r'гантел\w*', 'barbell':r'штанг\w*|гриф\w*',
              'bench':r'скам\w*', 'cables':r'кроссовер\w*|блочн\w*\s+тренажер\w*|тягов\w*\s+блок\w*',
@@ -111,7 +122,41 @@ def eligible(profile):
     equipment = available_equipment(profile)
     places = selected_places(profile)
     excluded = set(profile.get('excluded_movements', []))
+    exclusions = exercise_exclusions(profile)
+    exclusion_phrases = [
+        normalize_exclusion(part) for part in re.split(r'[,;\n]+', exclusions) if part.strip()
+    ]
+    exclusion_phrases = [phrase for phrase in exclusion_phrases if phrase.strip()]
+    excluded.update(
+        key for key, label in MOVEMENTS.items()
+        if any(normalize_exclusion(label) in phrase for phrase in exclusion_phrases)
+    )
     activity = profile.get('activity', 'fitness')
-    return [e for e in CATALOG if set(e['equipment']) <= equipment and not excluded.intersection(e['tags'])
-            and not (e['id']=='easy_run' and 'outdoors' not in places and 'treadmill' not in equipment)
-            and (e['activity'] in ('fitness', activity) or activity in ('fitness','other') and e['activity'] != 'swimming')]
+    if activity == 'auto':
+        activities = {'fitness', 'running', 'cycling'}
+        if (profile.get('pace_seconds') or profile.get('swim_pace_seconds_100m')) and (
+                profile.get('continuous_distance_m') or profile.get('swim_continuous_m')):
+            activities.add('swimming')
+    elif activity in ('fitness', 'other'):
+        activities = {'fitness', 'running', 'cycling'}
+    else:
+        activities = {'fitness', activity}
+
+    def excludes_name(exercise):
+        name = normalize_exclusion(exercise['name'])
+        return any(phrase in name or name in phrase for phrase in exclusion_phrases)
+
+    return [
+        exercise for exercise in CATALOG
+        if exercise['activity'] in activities
+        and set(exercise['equipment']) <= equipment
+        and not excluded.intersection(exercise['tags'])
+        and (exercise['id'] != 'easy_run' or 'outdoors' in places or 'treadmill' in equipment)
+        and not excludes_name(exercise)
+    ]
+
+
+def normalize_exclusion(text):
+    # Keep whole words so a rule like “жим” doesn't also remove “отжимания”.
+    words = re.findall(r'\w+', text.casefold().replace('ё', 'е'))
+    return ' ' + ' '.join(words) + ' '

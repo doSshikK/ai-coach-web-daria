@@ -245,3 +245,40 @@ def test_training_places_save_as_multiple_choices_and_reach_the_plan(signed_in):
         assert not profile.questions()
         assert profile.place_description == ''
         assert 'easy_run' in {entry['id'] for entry in eligible(profile.model_dump())}
+
+
+def test_goal_drives_updated_card_and_free_text_replaces_old_exclusions(signed_in):
+    from app.core.exercise_catalog import eligible
+
+    coach, _, path, today = signed_in
+    fields = dict(name='Тестовый спортсмен', sport='Бег', primary_goal='other',
+                  primary_goal_text='Подготовиться к бегу', level='beginner', activity='running',
+                  places=['outdoors'], limitations='Нет со слов спортсмена.',
+                  excluded_movements=['impact', 'overhead'])
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    page = coach.get(path)
+    assert 'Направление занятий<select' not in page.text
+    assert 'name="excluded_movements"' not in page.text
+    assert 'Прыжки и ударная нагрузка\nЖимы над головой</textarea>' in page.text
+
+    fields.pop('excluded_movements')
+    fields.update(activity='auto', excluded_exercises='Прыжки и ударная нагрузка\nЖимы над головой')
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    with store.connection() as db:
+        person = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        assert 'easy_run' not in {exercise['id'] for exercise in eligible(person['training_profile'])}
+
+    fields.update(activity='auto', primary_goal_text='Укрепить спину', places=['gym'],
+                  excluded_exercises='Румынская тяга, статические нагрузки дольше 20 секунд')
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    with store.connection() as db:
+        person = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        week = store.snapshot(db, person, today)
+        profile = agent.model_context(week)['training_profile']
+        assert profile['activity'] == 'auto'
+        assert profile['primary_goal_text'] == 'Укрепить спину'
+        assert profile['excluded_exercises'] == fields['excluded_exercises']
+        allowed = {exercise['id'] for exercise in eligible(week['training_profile'])}
+        assert 'db_rdl' not in allowed
+        assert {'cable_row', 'easy_run'} <= allowed
+    assert fields['excluded_exercises'] + '</textarea>' in coach.get(path).text

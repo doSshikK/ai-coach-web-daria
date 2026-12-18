@@ -26,7 +26,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.weekly import ModelUnavailable
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError
 from app.core.llm_settings import model_label
-from app.core.exercise_catalog import GOALS, LEVELS, PLACES, ACTIVITIES, EQUIPMENT, MOVEMENTS, CATALOG, BY_ID, selected_places
+from app.core.exercise_catalog import (
+    ACTIVITIES, BY_ID, CATALOG, EQUIPMENT, EXCLUSION_TEXT_LENGTH, GOALS, LEVELS, PLACES,
+    exercise_exclusions, selected_places,
+)
 from app.core.training_profile import PRIMARY_GOAL_LENGTH, TrainingProfile, profile_goal_fields
 from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
 from app.webapp import product_store as store
@@ -103,7 +106,8 @@ templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
 templates.env.globals.update(profile_goal_fields=profile_goal_fields,primary_goal_length=PRIMARY_GOAL_LENGTH,
                             training_levels=LEVELS,training_places=PLACES,selected_places=selected_places,
-                            training_activities=ACTIVITIES,training_equipment=EQUIPMENT,training_movements=MOVEMENTS,
+                            training_equipment=EQUIPMENT, exercise_exclusions=exercise_exclusions,
+                            exclusion_text_length=EXCLUSION_TEXT_LENGTH,
                             exercise_catalog=CATALOG,exercise_by_id=BY_ID)
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
@@ -279,7 +283,9 @@ class ProfileForm(TrainingProfile):
         return profile
 
     def sport_label(self):
-        return (self.activity_description if self.activity=='other' else ACTIVITIES[self.activity]) if self.profile_data() else self.sport
+        if self.activity == 'auto' or not self.profile_data():
+            return self.sport
+        return self.activity_description if self.activity == 'other' else ACTIVITIES[self.activity]
 
     @field_validator("ai_session_limit", mode="before")
     @classmethod
@@ -518,6 +524,7 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "primary_goal_text": "Основная цель", "goal_outcome": "Какой результат и к какому сроку",
               "additional_goals_text": "Другие задачи",
               "equipment_description":"Доступный инвентарь", "activity_description":"Направление занятий",
+              "excluded_exercises": "Исключить из программы",
               "place_description":"Место занятий", "pace_distance_m":"Известная дистанция",
               "pace_seconds":"Время прохождения дистанции", "continuous_distance_m":"Дистанция без остановки",
               "distance_step_m":"Шаг дистанции", "swim_pace_seconds_100m": "Темп на 100 м", "swim_continuous_m": "Непрерывная дистанция"}
