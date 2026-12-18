@@ -1,8 +1,15 @@
-{% macro profile_fields(athlete=none) %}
+{% macro athlete_name(athlete=none) %}
 <label>ФИО спортсмена<input name="name" autocomplete="name" required maxlength="150" pattern="\S+(\s+\S+)+" title="Фамилия и имя, отчество — при наличии" placeholder="Смирнова Алина Сергеевна" value="{{ athlete.name if athlete else '' }}"></label>
 <p class="help">Фамилия и имя обязательны. Отчество — при наличии.</p>
+{% endmacro %}
+
+{% macro intake_fields(athlete=none) %}
 {% set p = athlete.training_profile if athlete and athlete.training_profile else {} %}
-<input type="hidden" name="sport" value="{{ athlete.sport if athlete else 'Тренировки' }}">
+<div class="field-pair athlete-measurements">
+  <label>Возраст, лет<input name="age" type="number" min="1" max="120" inputmode="numeric" value="{{ p.get('age') or '' }}"></label>
+  <label>Рост, см<input name="height_cm" type="number" min="40" max="260" inputmode="numeric" value="{{ p.get('height_cm') or '' }}"></label>
+  <label>Вес, кг<input name="weight_kg" type="number" min="4" max="700" step="0.1" inputmode="decimal" value="{{ p.get('weight_kg') or '' }}"></label>
+</div>
 <input type="hidden" name="activity" value="auto">
 {% set main_goal, goal_outcome = profile_goal_fields(athlete) %}
 <input type="hidden" name="primary_goal" value="other">
@@ -23,14 +30,20 @@
 </fieldset>
 <label>Инвентарь и условия занятий <span class="help">необязательно</span><textarea name="equipment_description" rows="3" maxlength="800" placeholder="Например: дома — коврик, гиря 8 кг, резинки; или укажите особенности оборудования в зале">{% if p.get('equipment_description') %}{{ p.equipment_description }}{% else %}{% for key in p.get('equipment',[]) %}{{ training_equipment.get(key,key) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</textarea></label>
 <p class="help">Если мест несколько, уточните, где какой инвентарь доступен. Например: «Дома — коврик и гиря. В зале — стандартное оборудование».</p>
-<label>Ограничения и жалобы<textarea name="limitations" rows="2" maxlength="800" required placeholder="Если ограничений нет, укажите: нет со слов спортсмена">{{ p.get('limitations','') }}</textarea></label>
+<label>Ограничения и жалобы<textarea name="limitations" rows="2" maxlength="800" required placeholder="Укажите текущие жалобы и ограничения. Если их нет, напишите «Нет».">{{ p.get('limitations','') }}</textarea></label>
 <label>Исключить из программы<textarea name="excluded_exercises" rows="2" maxlength="{{ exclusion_text_length }}" placeholder="Например: румынская тяга, прыжки, длинные беговые отрезки">{{ exercise_exclusions(p) }}</textarea></label>
-<label>Исходные возможности<textarea name="baseline" rows="2" maxlength="800" placeholder="Например: знакомые упражнения, доступные рабочие веса, комфортная дистанция">{{ p.get('baseline','') }}</textarea></label>
+<label>Исходные возможности<textarea name="baseline" rows="2" maxlength="800" placeholder="Например, сколько минут можете бежать, сколько раз подтягиваетесь, с какими весами работали">{{ p.get('baseline','') }}</textarea></label>
 <label>Предпочтения<textarea name="preferences" rows="2" maxlength="800" placeholder="Например: больше акцента на ягодицы и спину, без прыжков">{{ p.get('preferences','') }}</textarea></label>
 <details class="optional"><summary>Исходные показатели <span class="help">необязательно</span></summary><p class="help">Заполняйте только те показатели, которые нужны для занятий с дистанцией. Остальные возможности — рабочие веса, повторения, освоенные движения — опишите в поле выше.</p>
 <div class="field-pair"><label>Известная дистанция, м<input name="pace_distance_m" type="number" min="1" max="100000" placeholder="Например, 1000" value="{{ p.get('pace_distance_m') or (100 if p.get('swim_pace_seconds_100m') else '') }}"></label><label>Время на эту дистанцию, секунд<input name="pace_seconds" type="number" min="1" max="86400" placeholder="Например, 360 = 6 минут" value="{{ p.get('pace_seconds') or p.get('swim_pace_seconds_100m') or '' }}"></label></div>
 <div class="field-pair"><label>Дистанция без остановки, м<input name="continuous_distance_m" type="number" min="1" max="100000" value="{{ p.get('continuous_distance_m') or p.get('swim_continuous_m') or '' }}"></label><label>Шаг дистанции, м<input name="distance_step_m" type="number" min="1" max="1000" placeholder="Если нужна кратность, например 25" value="{{ p.get('distance_step_m') or (p.get('pool_length_m',25) if p.get('activity')=='swimming' else '') }}"></label></div>
 </details>
+{% endmacro %}
+
+{% macro profile_fields(athlete=none) %}
+{{ athlete_name(athlete) }}
+<input type="hidden" name="sport" value="{{ athlete.sport if athlete else 'Тренировки' }}">
+{{ intake_fields(athlete) }}
 <details class="optional" {% if athlete %}open{% endif %}>
   <summary>Режим занятий и методика</summary>
   <label>Дополнительные сведения и история подготовки<textarea name="training_context" rows="3" maxlength="1600" placeholder="Опыт занятий, переход к новой цели, другие важные сведения">{{ athlete.training_context if athlete else '' }}</textarea></label>

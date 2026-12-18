@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "forms.html" import profile_fields, workout_fields %}
+{% from "forms.html" import intake_fields, profile_fields, workout_fields %}
 {% from "ui.html" import icon, ring %}
 {% from "program_parts.html" import program_table %}
 {% block title %}{{ athlete.name }} · AI Coach{% endblock %}
@@ -8,7 +8,13 @@
 <section class="profile">
   <div class="profile-left">
     <span class="avatar" aria-hidden="true">{% for word in athlete.name.split()[:2] %}{{ word[0]|upper }}{% endfor %}</span>
-    <div><p class="profile-sport">{{ athlete.sport }}</p><h1>{{ athlete.name }}</h1><p class="goal">{{ athlete.goal }}</p></div>
+    <div><p class="profile-sport">{{ athlete.sport }}</p><h1>{{ athlete.name }}</h1>
+      {% if athlete.goal %}<p class="goal">{{ athlete.goal }}</p>{% endif %}
+      {% set measurements = athlete.training_profile %}
+      {% if measurements.age or measurements.height_cm or measurements.weight_kg %}
+        <p class="goal">{% if measurements.age %}Возраст {{ measurements.age }}{% if measurements.height_cm or measurements.weight_kg %} · {% endif %}{% endif %}{% if measurements.height_cm %}{{ measurements.height_cm }} см{% if measurements.weight_kg %} · {% endif %}{% endif %}{% if measurements.weight_kg %}{{ '%g'|format(measurements.weight_kg)|replace('.', ',') }} кг{% endif %}</p>
+      {% endif %}
+    </div>
   </div>
   {% if coach %}
     {% if athlete.active %}<span class="badge positive">Кабинет активен</span>
@@ -18,11 +24,20 @@
 </section>
 <nav class="tabs" aria-label="Карточка спортсмена">
   {% for key, label in tabs.items() %}
-    {% if coach or key != 'analysis' %}<a href="/athletes/{{ athlete.id }}?tab={{ key }}" {% if key == tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endif %}
+    {% if (coach and key != 'intake') or (not coach and key != 'analysis') %}<a href="/athletes/{{ athlete.id }}?tab={{ key }}" {% if key == tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endif %}
   {% endfor %}
 </nav>
 
 {% if tab == 'overview' %}
+{% if not intake_ready %}
+<section class="panel personal-assistant">
+  <div>
+    <h2>Заполните анкету для первого плана</h2>
+    <p>{{ 'Спортсмен может заполнить анкету после входа по приглашению. Вы также можете внести данные здесь.' if coach else 'Укажите цель, опыт, условия и ограничения, чтобы тренер мог подготовить занятия.' }}</p>
+    <a class="button primary" href="{{ '#profile-settings' if coach else '?tab=intake' }}">Заполнить анкету</a>
+  </div>
+</section>
+{% endif %}
 {% set last = week.wellbeing_log[-1] if week.wellbeing_log else none %}
 <div class="stat-grid athlete-stats">
   <div class="stat"><span class="stat-icon blue">{{ icon('dumbbell') }}</span><div><span>Тренировок за 7 дней</span><strong>{{ week.training_log|rejectattr('status','equalto','Пропущено')|list|length }}</strong><small>Включая частично выполненные</small></div></div>
@@ -41,7 +56,18 @@
 <section class="panel personal-assistant"><span class="assistant-orb">{{ icon('spark') }}</span><div><p class="profile-sport">{{ 'ИИ-помощник тренера' if coach else 'Тренер рядом' }}</p><h2>{{ 'От данных — к понятному плану' if coach else 'Как прошла тренировка?' }}</h2><p>{{ 'Агент разберёт журнал, учтёт вашу методику и предложит черновик. Вы сможете проверить источники и утвердить изменения.' if coach else 'Запишите результат и самочувствие. Так тренер сможет учитывать ваши ощущения при подготовке следующих занятий.' }}</p><a class="button {{ 'primary' if coach else 'secondary' }}" href="{{ '?tab=analysis' if coach else '?tab=journal#checkin-form' }}">{{ icon('spark' if coach else 'activity') }} {{ 'Открыть ИИ-анализ' if coach else 'Отметить самочувствие' }}</a></div></section>
 </div>
 <section class="panel exercise-progress"><h2>Прогресс по упражнениям</h2><p class="help">Сравнение фактических подходов и объёма из отчётов. Показатели не подменяют оценку техники и восстановления.</p>{% if exercise_progress %}<div class="program-table-wrap"><table class="program-table"><thead><tr><th>Упражнение</th><th>Последний результат</th><th>Предыдущий</th></tr></thead><tbody>{% for entry in exercise_progress %}<tr><td>{{ entry.name }}</td>{% for result in [entry.latest,entry.previous] %}<td data-label="{{ 'Последний результат' if loop.first else 'Предыдущий' }}">{% if result %}{{ result.date|day }} · {{ result.completed_sets }} подх.{% if result.get('repetitions') is not none %} × {{ result.repetitions }} повт.{% endif %}{% if result.get('weight_kg') is not none %} · {{ result.weight_kg }} кг{% endif %}{% if result.get('distance_m') is not none %} × {{ result.distance_m }} м{% endif %}{% if result.get('work_seconds') is not none %} × {{ result.work_seconds }} сек{% endif %} · RPE {{ result.rpe }}{% else %}Нужен ещё один сопоставимый отчёт{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% else %}<p class="help">Появится после отчётов с фактическими подходами и объёмом упражнений из подробной программы.</p>{% endif %}</section>
-{% if coach %}<details class="panel profile-settings" id="profile-settings"><summary>{{ icon('settings') }} Настройки карточки <span>Цель, методика и ограничения</span>{{ icon('chevron') }}</summary><section class="form-panel"><h2>Данные спортсмена</h2><form class="stack" action="/athletes/{{ athlete.id }}/profile" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ profile_fields(athlete) }}<fieldset><legend>Когда передать тренеру</legend><div class="field-pair"><label>Усталость от<input name="fatigue_limit" type="number" min="1" max="10" value="{{ athlete.fatigue_limit }}" required></label><label>Качество сна до<input name="sleep_limit" type="number" min="1" max="10" value="{{ athlete.sleep_limit }}" required></label></div><p class="help">Оба порога включительные. Отметка о боли всегда передаётся тренеру.</p></fieldset><button class="button primary" type="submit">Сохранить настройки</button></form></section></details>{% endif %}
+{% if coach %}<details class="panel profile-settings" id="profile-settings" {% if not intake_ready %}open{% endif %}><summary>{{ icon('settings') }} Настройки карточки <span>Цель, методика и ограничения</span>{{ icon('chevron') }}</summary><section class="form-panel"><h2>Данные спортсмена</h2><form class="stack" action="/athletes/{{ athlete.id }}/profile" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ profile_fields(athlete) }}<fieldset><legend>Когда передать тренеру</legend><div class="field-pair"><label>Усталость от<input name="fatigue_limit" type="number" min="1" max="10" value="{{ athlete.fatigue_limit }}" required></label><label>Качество сна до<input name="sleep_limit" type="number" min="1" max="10" value="{{ athlete.sleep_limit }}" required></label></div><p class="help">Оба порога включительные. Отметка о боли всегда передаётся тренеру.</p></fieldset><button class="button primary" type="submit">Сохранить настройки</button></form></section></details>{% endif %}
+
+{% elif tab == 'intake' %}
+<section class="panel form-panel">
+  <h2>Анкета спортсмена</h2>
+  <p>Тренер увидит ответы в вашей карточке. Данные анкеты учитываются при составлении черновика с ИИ.</p>
+  <form class="stack" action="/athletes/{{ athlete.id }}/intake" method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ intake_fields(athlete) }}
+    <button class="button primary" type="submit">Сохранить анкету</button>
+  </form>
+</section>
 
 {% elif tab == 'calendar' %}
 <section class="panel calendar-panel" aria-labelledby="calendar-heading">
@@ -185,21 +211,21 @@
   <section class="panel form-panel action-panel">
     <span class="analysis-mark" aria-hidden="true">✦</span>
     <h2>ИИ-помощник</h2><p class="help"><a href="/exercises">Каталог упражнений и техника</a></p>
-    <p>Разбирает записи за 7 дней, объясняет наблюдения и готовит персональные занятия на следующие 7 дней.</p>
+    <p>Составляет план по анкете и помогает корректировать его по отчётам о занятиях и самочувствию.</p>
     <div class="ai-context"><strong>Контекст спортсмена</strong><span>{{ athlete.sport }} · {{ athlete.sessions_per_week }} занятия · до {{ athlete.session_minutes }} мин</span>
-      <a class="text-link" href="/settings#method-settings">{{ 'Основная методика сохранена · изменить' if account.coach_method else 'Добавить основную методику тренера' }} ↗</a>
-      <a class="text-link" href="?tab=overview#profile-settings">{{ 'Индивидуальные дополнения заданы' if athlete.coach_method else 'Особенности спортсмена' }} ↗</a>
+      <a class="text-link" href="?tab=overview#profile-settings">{{ 'Открыть анкету' if intake_ready else 'Заполнить анкету' }} ↗</a>
+      <a class="text-link" href="/settings#method-settings">{{ 'Изменить методику тренера' if account.coach_method else 'Добавить свою методику' }} ↗</a>
     </div>
     <form method="post" action="/athletes/{{ athlete.id }}/analysis" class="stack" data-async-label="ИИ готовит разбор…">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Дополнительные указания на эту неделю <span class="help">необязательно</span><textarea name="request_notes" rows="4" maxlength="1600" placeholder="Например: на этой неделе доступны только вторник и суббота; занятия дома, без оборудования"></textarea></label>
-      <p class="help">Основная методика и данные карточки учитываются автоматически. Это поле дополняет их только для текущего запроса.</p>
+      <p class="help">Указания действуют на эту неделю. Сохранённая анкета и методика тренера учитываются автоматически.</p>
       <div><h3>Создать новую неделю</h3>
-        <p class="help">Для недели без запланированных занятий. ИИ подберёт содержание, длительность и объяснит выбор.</p>
+        <p class="help">На следующие 7 дней без назначенных занятий. Для первого черновика достаточно анкеты. Журнал и свою методику можно добавить позже.</p>
         <button class="button primary" type="submit" name="mode" value="plan" data-async-label="ИИ составляет план…">Составить план с ИИ</button>
       </div>
       <div><h3>Проверить текущий план</h3>
-        <p class="help">ИИ сопоставит заметки и самочувствие с занятиями, предложит конкретные правки без увеличения длительности.</p>
+        <p class="help">Когда уже есть план, отчёт о тренировке и отметка самочувствия, ИИ предложит правки.</p>
         <button class="button secondary" type="submit" name="mode" value="analysis" data-async-label="Анализируем неделю…">Проанализировать неделю</button>
       </div>
     </form>
@@ -222,11 +248,11 @@
       {% if data.signals %}<h3>Наблюдения</h3><ul class="analysis-list">{% for signal in data.signals %}<li>{{ signal.observation }}{% if signal.evidence %}<details class="signal-evidence"><summary>Записи, на которые опирается вывод</summary>{% for record in signal.evidence %}<p>{{ record.date|day }} · {% if record.title is defined %}{{ record.title }} · {{ record.status }}{% if record.rpe is not none %} · RPE {{ record.rpe }}{% endif %}{% if record.notes %} · {{ record.notes }}{% endif %}{% else %}Усталость {{ record.fatigue }}/10 · сон {{ record.sleep_quality }}/10{% if record.pain %} · {{ record.pain }}{% endif %}{% endif %}</p>{% endfor %}</details>{% endif %}</li>{% endfor %}</ul>{% endif %}
       {% if data.draft_sessions %}<h3>Черновик на 7 дней</h3><ol class="ai-sessions">{% for session in data.draft_sessions %}<li><div class="record-title"><time>{{ session.date|day }}</time><strong>{{ session.title }}</strong><span class="badge neutral">{{ session.minutes }} мин</span></div>{% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}<p class="ai-reason">Почему: {{ session.reason }}</p></li>{% endfor %}</ol><p class="help">В остальные дни занятия не назначены.</p>{% endif %}
       {% if data.draft_adjustments %}<h3>Предложение по плану</h3><ul class="ai-sessions">{% for change in data.draft_adjustments %}<li>{% if change.previous_title %}<p class="help">{{ change.date|day }} · Было: {{ change.previous_title }}, {{ change.previous_minutes }} мин</p>{% endif %}<strong>{{ change.change }}</strong>{% if change.prescription %}{{ program_table(change.prescription) }}{% elif change.instructions %}<p class="record-note">{{ change.instructions }}</p>{% endif %}<p class="ai-reason">{{ change.reason }}</p></li>{% endfor %}</ul>{% endif %}
-      {% if data.questions %}<h3>Что уточнить</h3><ul class="analysis-list">{% for question in data.questions %}<li>{{ question }}</li>{% endfor %}</ul>{% endif %}
+      {% if data.questions and item.blocked_reason != 'plan_requirements' %}<h3>Что уточнить</h3><ul class="analysis-list">{% for question in data.questions %}<li>{{ question }}</li>{% endfor %}</ul>{% endif %}
       {% if item.review == 'pending' %}{% if not item.blocked_reason %}<p>{{ data.handoff.next_action }}</p>{% endif %}{% else %}<p>{{ 'Решение сохранено. Спортсмен видит утверждённый план.' if item.review == 'approved' else 'Предложение отклонено. План остался прежним.' if item.review == 'declined' else 'Результат отмечен как просмотренный.' }}</p><a class="text-link" href="?tab=plan">Открыть план</a>{% endif %}
       {% if item.review == 'pending' %}
       <div class="analysis-decisions">
-      {% if item.blocked_reason in ('stale', 'method') %}<form method="post" action="/athletes/{{ athlete.id }}/analysis" data-async-label="Обновляем разбор…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="{{ item.refresh_mode }}"><input type="hidden" name="request_notes" value="{{ data.request_notes or '' }}"><button class="button primary" type="submit">{{ 'Обновить черновик недели' if item.refresh_mode == 'plan' else 'Обновить разбор' }}</button></form>{% elif item.blocked_reason == 'superseded' %}<a class="button secondary" href="#analysis-{{ analyses[0].id }}">К последнему разбору</a>{% endif %}
+      {% if item.blocked_reason in ('stale', 'method', 'plan_requirements') %}<form method="post" action="/athletes/{{ athlete.id }}/analysis" data-async-label="Обновляем разбор…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="{{ item.refresh_mode }}"><input type="hidden" name="request_notes" value="{{ data.request_notes or '' }}"><button class="button primary" type="submit">{{ 'Обновить черновик недели' if item.refresh_mode == 'plan' else 'Обновить разбор' }}</button></form>{% elif item.blocked_reason == 'superseded' %}<a class="button secondary" href="#analysis-{{ analyses[0].id }}">К последнему разбору</a>{% endif %}
       <form class="actions" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/review">
       <input type="hidden" name="csrf" value="{{ csrf }}">
         {% if item.can_approve %}

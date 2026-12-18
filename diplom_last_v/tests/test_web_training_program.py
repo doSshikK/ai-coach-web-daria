@@ -1,6 +1,7 @@
 import json
 import csv
 import io
+import re
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -11,7 +12,7 @@ from app.core import coach_agent as agent
 from app.core.training_profile import TrainingProfile
 from app.core.training_program import DetailedSession, ExerciseSet, materialize
 from app.webapp import product, product_store as store
-from test_web_product import signed_in
+from test_web_product import BrowserClient, signed_in
 
 
 def exercises():
@@ -282,3 +283,54 @@ def test_goal_drives_updated_card_and_free_text_replaces_old_exclusions(signed_i
         assert 'db_rdl' not in allowed
         assert {'cable_row', 'easy_run'} <= allowed
     assert fields['excluded_exercises'] + '</textarea>' in coach.get(path).text
+
+
+def test_athlete_intake_unlocks_first_plan_without_journal(signed_in, monkeypatch):
+    coach, other_athlete, _, _ = signed_in
+    card = coach.post('/athletes', data={'name': 'Новая Спортсменка'})
+    assert card.status_code == 200 and 'Заполните анкету для первого плана' in card.text
+    path = card.url.path
+    invitation = coach.post(path + '/invite')
+    code = re.search(r'id="invite-code" readonly value="([^"]+)"', invitation.text).group(1)
+    generator = AsyncMock(return_value=agent.DetailedWeekPlan(
+        needs_review=False, summary='Первые три занятия по анкете.', signals=[], questions=[],
+        sessions=[DetailedSession(day_offset=day, title='Первая неделя', focus='Контроль корпуса.',
+                                  reason='Спокойное знакомство с упражнениями.', exercises=exercises())
+                  for day in (1, 3, 5)],
+    ))
+    monkeypatch.setattr(agent, 'request_draft', generator)
+    missing = coach.post(path + '/analysis', data={'mode': 'plan'})
+    assert 'заполните анкету спортсмена' in missing.text
+    generator.assert_not_awaited()
+
+    fields = dict(activity='auto', primary_goal='other', primary_goal_text='Укрепить мышцы корпуса',
+                  goal_outcome='Через месяц уверенно выполнять знакомые упражнения.',
+                  places=['', 'home'], level='beginner', limitations='Нет жалоб.',
+                  age=29, height_cm=172, weight_kg='68,4', baseline='Ходьба по 25 минут.',
+                  coach_method='Попытка сменить методику.', sessions_per_week=7, fatigue_limit=10)
+    assert other_athlete.post(path + '/intake', data=fields).status_code == 404
+    with BrowserClient(product.app, base_url="http://localhost") as athlete:
+        page = athlete.post('/activate', data={
+            'name': 'Новая Спортсменка', 'code': code, 'login': 'new-intake',
+            'password': 'synthetic-intake-passphrase',
+        })
+        assert page.url.params['tab'] == 'intake'
+        assert 'Сохранить анкету' in page.text and 'name="coach_method"' not in page.text
+        assert athlete.post(path + '/intake', data={**fields, 'weight_kg': 'не число'}).status_code == 422
+        assert athlete.post(path + '/intake', data=fields).status_code == 200
+        saved = coach.get(path).text
+        assert 'Возраст 29 · 172 см · 68,4 кг' in saved
+        assert 'value="68.4"' in saved
+
+        draft = coach.post(path + '/analysis', data={'mode': 'plan'})
+        assert draft.status_code == 200 and 'Утвердить неделю' in draft.text
+        week = generator.await_args.args[0]
+        assert week['training_log'] == week['wellbeing_log'] == []
+        assert week['coach_method'].startswith('Базовые условия.')
+        assert week['sessions_per_week'] == 3 and week['coach_rules']['review_fatigue_at'] == 8
+        assert week['training_profile']['weight_kg'] == 68.4
+        assert 'Первая неделя' not in athlete.get(path + '?tab=plan').text
+        analysis_id = re.search(r'/analyses/(\d+)/review', draft.text).group(1)
+        assert athlete.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 403
+        assert coach.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 200
+        assert 'Первая неделя' in athlete.get(path + '?tab=plan').text

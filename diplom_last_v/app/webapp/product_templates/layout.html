@@ -16,6 +16,7 @@
     <a href="/subscription" {% if request.url.path.startswith('/subscription') %}aria-current="page"{% endif %}>{{ icon('card') }} Подписка</a>
   {% else %}
     <a href="/athletes/{{ account.athlete_id }}" {% if tab == 'overview' %}aria-current="page"{% endif %}>{{ icon('home') }} Мой кабинет</a>
+    <a href="/athletes/{{ account.athlete_id }}?tab=intake" {% if tab == 'intake' %}aria-current="page"{% endif %}>{{ icon('users') }} Анкета</a>
     <a href="/athletes/{{ account.athlete_id }}?tab=calendar" {% if tab == 'calendar' %}aria-current="page"{% endif %}>{{ icon('calendar') }} Календарь</a>
     <a href="/athletes/{{ account.athlete_id }}?tab=plan" {% if tab == 'plan' %}aria-current="page"{% endif %}>{{ icon('dumbbell') }} Мой план</a>
     <a href="/athletes/{{ account.athlete_id }}?tab=journal" {% if tab == 'journal' %}aria-current="page"{% endif %}>{{ icon('book') }} Журнал</a>

@@ -44,13 +44,15 @@ SESSION_AGE = 7 * 24 * 60 * 60
 INVITE_AGE = 24 * 60 * 60
 MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
           "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
-TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал", "analysis": "Анализ"}
+TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал",
+        "analysis": "Анализ", "intake": "Анкета"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 PRO_PLAN = {"code": "pro", "name": "AI Coach Pro", "price": 990, "period_days": 30}
 NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
+    "intake": "Анкета сохранена. Тренер может использовать её для подготовки плана.",
     "account_profile": "Профиль сохранён.",
     "coach_method": "Основная методика сохранена. Она будет учитываться для всех ваших спортсменов.",
     "password_changed": "Пароль изменён. Входы в этот аккаунт на других устройствах завершены.",
@@ -165,6 +167,11 @@ def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: d
         elif data["status"] == "draft_ready" and data.get("method_check", {}).get("status") != "passed":
             reason, title = "method", "Нужна проверка методики"
             message = "Повторите разбор: этому черновику нужна дополнительная проверка методики перед утверждением."
+        elif data.get("kind") == "plan" and data["status"] == "needs_input" and (
+            {"training_log", "wellbeing_log", "coach_method"} & set(data.get("missing_fields", []))
+        ):
+            reason, title = "plan_requirements", "Условия составления плана обновились"
+            message = "Первый черновик можно составить по анкете. Запустите составление плана снова."
     return {**dict(row), "payload": data, "fresh": fresh, "is_latest": is_latest,
             "can_approve": row["review"] == "pending" and data["status"] == "draft_ready" and not reason,
             "blocked_reason": reason, "blocked_title": title, "blocked_message": message,
@@ -250,22 +257,13 @@ class ActivationForm(Credentials):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=80)]
 
 
-class ProfileForm(TrainingProfile):
+class AthleteIntakeForm(TrainingProfile):
     model_config = {'extra':'ignore'}
-    name: FullName
-    sport: Name
     goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=220)] = ''
-    fatigue_limit: Rating = 8
-    sleep_limit: Rating = 4
-    training_context: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)] = ""
-    coach_method: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2400)] = ""
-    sessions_per_week: int = Field(default=3, ge=1, le=7)
-    session_minutes: Minutes = 45
-    ai_session_limit: Minutes | None = None
-    min_rest_days: int = Field(default=0, ge=0, le=6)
 
     def profile_data(self, existing=None):
-        if not (self.primary_goal or self.level or self.place or self.places or self.limitations):
+        if not (self.primary_goal or self.level or self.place or self.places or self.limitations
+                or self.age or self.height_cm or self.weight_kg):
             return {}
         profile = {key: getattr(self, key) for key in TrainingProfile.model_fields}
         previous = existing.get('training_profile', {}) if existing else {}
@@ -282,16 +280,6 @@ class ProfileForm(TrainingProfile):
             )
         return profile
 
-    def sport_label(self):
-        if self.activity == 'auto' or not self.profile_data():
-            return self.sport
-        return self.activity_description if self.activity == 'other' else ACTIVITIES[self.activity]
-
-    @field_validator("ai_session_limit", mode="before")
-    @classmethod
-    def empty_limit(cls, value):
-        return None if value == "" else value
-
     @field_validator("places", mode="before")
     @classmethod
     def selected_place_values(cls, value):
@@ -301,7 +289,7 @@ class ProfileForm(TrainingProfile):
         return value
 
     @model_validator(mode="after")
-    def compatible_limits(self):
+    def complete_intake(self):
         self.goal_outcome = self.goal_outcome or self.goal
         if self.primary_goal=='other' and not self.primary_goal_text:
             raise ValueError('Опишите свою основную цель.')
@@ -319,8 +307,33 @@ class ProfileForm(TrainingProfile):
         self.goal = self.goal_outcome or (
             self.primary_goal_text if self.primary_goal == 'other' else GOALS.get(self.primary_goal, '')
         )
-        if not self.goal:
-            raise ValueError('Укажите цель спортсмена.')
+        return self
+
+
+class ProfileForm(AthleteIntakeForm):
+    name: FullName
+    sport: Name = "Тренировки"
+    fatigue_limit: Rating = 8
+    sleep_limit: Rating = 4
+    training_context: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)] = ""
+    coach_method: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2400)] = ""
+    sessions_per_week: int = Field(default=3, ge=1, le=7)
+    session_minutes: Minutes = 45
+    ai_session_limit: Minutes | None = None
+    min_rest_days: int = Field(default=0, ge=0, le=6)
+
+    def sport_label(self):
+        if self.activity == 'auto' or not self.profile_data():
+            return self.sport
+        return self.activity_description if self.activity == 'other' else ACTIVITIES[self.activity]
+
+    @field_validator("ai_session_limit", mode="before")
+    @classmethod
+    def empty_limit(cls, value):
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def compatible_limits(self):
         if self.ai_session_limit and self.ai_session_limit > self.session_minutes:
             raise ValueError("Максимальная длительность не должна превышать доступное время занятия.")
         if (self.sessions_per_week - 1) * (self.min_rest_days + 1) > 6:
@@ -525,6 +538,7 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "additional_goals_text": "Другие задачи",
               "equipment_description":"Доступный инвентарь", "activity_description":"Направление занятий",
               "excluded_exercises": "Исключить из программы",
+              "age": "Возраст", "height_cm": "Рост", "weight_kg": "Вес",
               "place_description":"Место занятий", "pace_distance_m":"Известная дистанция",
               "pace_seconds":"Время прохождения дистанции", "continuous_distance_m":"Дистанция без остановки",
               "distance_step_m":"Шаг дистанции", "swim_pace_seconds_100m": "Темп на 100 м", "swim_continuous_m": "Непрерывная дистанция"}
@@ -569,8 +583,9 @@ def home(request: Request, db: DB, account: Account,
     if account is None:
         return render(request, "welcome.html", account=None, landing=True)
     if account["role"] == "athlete":
-        return redirect(profile_url(account["athlete_id"]), request.query_params.get("notice") if
-                        request.query_params.get("notice") in NOTICES else None)
+        notice = request.query_params.get("notice")
+        tab = "intake" if notice == "activated" else "overview"
+        return redirect(profile_url(account["athlete_id"], tab), notice if notice in NOTICES else None)
     today = store.today()
     dashboard = store.coach_dashboard(db, account["id"], today)
     calendar = store.coach_calendar(db, account["id"], today-timedelta(days=today.weekday())+timedelta(weeks=week)) if view == "schedule" else []
@@ -800,8 +815,10 @@ def new_athlete(request: Request, account: Account):
 @app.post("/athletes/{athlete_id}/profile")
 def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB, account: Account):
     require(account, "coach")
-    existing=athlete_for(db, account, athlete_id)
     with store.write(db, athlete_id):
+        existing = athlete_for(db, account, athlete_id)
+        if not form.goal:
+            raise HTTPException(422, "Укажите основную цель спортсмена.")
         db.execute(
             """UPDATE athletes SET name = %s, sport = %s, goal = %s, fatigue_limit = %s, sleep_limit = %s,
                training_context = %s, coach_method = %s, sessions_per_week = %s, session_minutes = %s,
@@ -812,6 +829,23 @@ def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB
         )
         db.execute("UPDATE accounts SET name = %s WHERE athlete_id = %s", (form.name, athlete_id))
     return redirect(profile_url(athlete_id), "profile")
+
+
+@app.post("/athletes/{athlete_id}/intake")
+def update_intake(athlete_id: int, form: Annotated[AthleteIntakeForm, Form()], db: DB, account: Account):
+    require(account, "athlete")
+    if account["athlete_id"] != athlete_id:
+        raise HTTPException(404, "Карточка спортсмена не найдена.")
+    with store.write(db, athlete_id):
+        existing = athlete_for(db, account, athlete_id)
+        profile = form.profile_data(existing)
+        if not form.goal or not profile:
+            raise HTTPException(422, "Укажите свою основную цель.")
+        db.execute(
+            "UPDATE athletes SET goal = %s, training_profile = %s WHERE id = %s",
+            (form.goal, Jsonb(profile), athlete_id),
+        )
+    return redirect(profile_url(athlete_id, "intake"), "intake")
 
 
 @app.get('/exercises')
@@ -839,7 +873,7 @@ def invite(request: Request, athlete_id: int, db: DB, account: Account):
 @app.get("/athletes/{athlete_id}")
 def athlete_page(
     request: Request, athlete_id: int, db: DB, account: Account,
-    tab: Literal["overview", "calendar", "plan", "journal", "analysis"] = "overview",
+    tab: Literal["overview", "calendar", "plan", "journal", "analysis", "intake"] = "overview",
     week: Annotated[int, Query(ge=-52, le=52)] = 0,
     day: date | None = None,
     planned: int | None = None,
@@ -850,9 +884,14 @@ def athlete_page(
     coach = account["role"] == "coach"
     if tab == "analysis" and not coach:
         raise HTTPException(403, "Раздел анализа доступен тренеру.")
+    if tab == "intake" and coach:
+        return redirect(profile_url(athlete_id) + "#profile-settings")
     today = store.today()
     context = {"account": account, "athlete": athlete, "coach": coach, "tab": tab, "tabs": TABS,
                "today": today.isoformat(), "history_start": (today - timedelta(days=30)).isoformat()}
+    if tab in ("overview", "analysis"):
+        profile = TrainingProfile.model_validate(athlete["training_profile"])
+        context["intake_ready"] = not profile.questions()
     if tab == "overview":
         context["week"] = store.snapshot(db, athlete, today)
         reports,_=store.journal_entries(db,athlete_id,today)
@@ -912,7 +951,7 @@ def athlete_page(
             selected_log=selected_log, submission_key=secrets.token_urlsafe(24), checkin_day=selected_day.isoformat(),
             current_checkin=next((item for item in context["checkins"] if item["date"] == selected_day.isoformat()), None),
         )
-    else:
+    elif tab == "analysis":
         context["week"] = store.snapshot(db, athlete, today)
         latest_hash = store.fingerprint(context["week"])
         context["analyses"] = [

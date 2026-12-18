@@ -41,6 +41,9 @@ class TrainingProfile(BaseModel):
     place: Place | Literal[''] = ''
     places: list[Place] | None = Field(default=None, max_length=len(PLACES))
     place_description: str = Field(default='', max_length=160)
+    age: int | None = Field(default=None, ge=1, le=120)
+    height_cm: int | None = Field(default=None, ge=40, le=260)
+    weight_kg: float | None = Field(default=None, ge=4, le=700, allow_inf_nan=False)
     equipment: list[str] = Field(default_factory=list, max_length=20)
     equipment_description: str = Field(default='', max_length=800)
     limitations: str = Field(default='', max_length=800)
@@ -57,11 +60,16 @@ class TrainingProfile(BaseModel):
     swim_continuous_m: int | None = Field(default=None, ge=25, le=5000)
     pool_length_m: Literal[25,50] = 25
 
-    @field_validator('swim_pace_seconds_100m','swim_continuous_m','pace_distance_m',
+    @field_validator('age','height_cm','weight_kg','swim_pace_seconds_100m','swim_continuous_m','pace_distance_m',
                      'pace_seconds','continuous_distance_m','distance_step_m',mode='before')
     @classmethod
     def empty_number(cls,value):
         return None if value=='' else value
+
+    @field_validator('weight_kg', mode='before')
+    @classmethod
+    def decimal_weight(cls, value):
+        return value.replace(',', '.') if isinstance(value, str) else value
 
     @field_validator('pool_length_m',mode='before')
     @classmethod
