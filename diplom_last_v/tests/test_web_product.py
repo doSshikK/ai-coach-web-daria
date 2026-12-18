@@ -489,3 +489,70 @@ def test_deleted_athletes_invitation_cannot_activate_an_account(signed_in):
         })
         assert response.status_code == 400
         assert 'Код недействителен' in response.text
+
+
+def test_planned_workout_report_saves_completion_and_wellbeing_together(signed_in):
+    coach, athlete, profile, today = signed_in
+    overview = athlete.get(profile)
+    assert overview.text.count('Отметить самочувствие') == 1
+    for title in ('Первое тестовое занятие', 'Второе тестовое занятие'):
+        assert coach.post(f'{profile}/workouts', data={
+            'day': today.isoformat(), 'title': title, 'minutes': 25,
+        }).status_code == 200
+    plan = athlete.get(f'{profile}?tab=plan')
+    assert '<details class="workout-item" id="workout-1" name="plan-workouts">' in plan.text
+    assert 'id="report-1"' not in plan.text  # Tomorrow's workout.
+    assert 'id="report-2"' in plan.text
+    assert 'name="from_plan" value="true"' in plan.text
+
+    data = {
+        'workout_id': 2, 'day': today.isoformat(), 'from_plan': 'true',
+        'rpe': 6, 'status': 'Выполнено', 'fatigue': 7, 'has_pain': 'true',
+        'pain': 'Появился дискомфорт после упражнения.',
+    }
+    assert coach.post(f'{profile}/journal', data={**data, 'sleep_quality': 8}).status_code == 403
+    assert athlete.post(f'{profile}/journal', data={**data, 'workout_id': 1, 'sleep_quality': 8}).status_code == 422
+    assert athlete.post(f'{profile}/journal', data=data).status_code == 422
+    with store.connection() as db:
+        assert db.execute('SELECT 1 FROM workout_logs WHERE workout_id = 2').fetchone() is None
+        assert db.execute('SELECT fatigue FROM checkins').fetchone()['fatigue'] == 5
+
+    saved = athlete.post(f'{profile}/journal', data={**data, 'sleep_quality': 8})
+    assert saved.url.params['tab'] == 'plan' and saved.url.fragment == 'workout-2'
+    assert 'Отчёт о тренировке сохранён.' in saved.text
+    assert 'id="report-2"' not in saved.text and 'Открыть отчёт' in saved.text
+
+    duplicate = athlete.post(f'{profile}/journal', data={
+        **data, 'rpe': 8, 'fatigue': 10, 'sleep_quality': 2, 'pain': 'Другая запись',
+    })
+    assert 'Отчёт об этой тренировке уже сохранён.' in duplicate.text
+    second = athlete.post(f'{profile}/journal', data={
+        **data, 'workout_id': 3, 'fatigue': 6, 'sleep_quality': 9, 'pain': '', 'has_pain': 'false',
+    })
+    assert second.status_code == 200
+    with store.connection() as db:
+        log = db.execute('SELECT title, status, rpe FROM workout_logs WHERE workout_id = 2').fetchall()
+        assert log == [{'title': 'Первое тестовое занятие', 'status': 'Выполнено', 'rpe': 6}]
+        checkin = db.execute('SELECT fatigue, sleep_quality, pain FROM checkins').fetchall()
+        assert checkin == [{'fatigue': 6, 'sleep_quality': 9, 'pain': data['pain']}]
+
+    journal = coach.get(f'{profile}?tab=journal')
+    assert 'Первое тестовое занятие' in journal.text and data['pain'] in journal.text
+
+
+def test_past_planned_workout_still_has_report_action(signed_in):
+    _, athlete, profile, today = signed_in
+    yesterday = (today - timedelta(days=1)).isoformat()
+    with store.connection() as db:
+        db.execute('UPDATE workouts SET date = %s WHERE id = 1', (yesterday,))
+    plan = athlete.get(f'{profile}?tab=plan')
+    assert 'Прошедшие тренировки' in plan.text and 'id="report-1"' in plan.text
+    result = athlete.post(f'{profile}/journal', data={
+        'workout_id': 1, 'day': yesterday, 'from_plan': 'true', 'status': 'Пропущено',
+    })
+    assert result.status_code == 200
+    with store.connection() as db:
+        assert db.execute('SELECT date, status, rpe FROM workout_logs WHERE workout_id = 1').fetchone() == {
+            'date': yesterday, 'status': 'Пропущено', 'rpe': None,
+        }
+        assert db.execute('SELECT date FROM checkins').fetchall() == [{'date': today.isoformat()}]

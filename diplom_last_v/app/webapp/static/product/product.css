@@ -313,6 +313,35 @@ fieldset .help { margin-top: 8px; }
 .metric-bar.fatigue meter::-webkit-meter-optimum-value { background: #ae843e; border-radius: 8px; }
 .metric-bar.sleep meter::-webkit-meter-optimum-value { background: #548768; border-radius: 8px; }
 .records li { padding: 11px 0; }
+.wellbeing-panel:only-child { grid-column: 1 / -1; }
+.workout-list li { border: 0; padding: 0 0 10px; }
+.workout-item { border: 1px solid var(--line); border-radius: 12px; }
+.workout-row {
+  display: grid;
+  grid-template-columns: 63px minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  list-style: none;
+  font-size: .88rem;
+}
+.workout-row::-webkit-details-marker { display: none; }
+.workout-row:hover, .workout-item[open] > .workout-row { background: var(--soft); }
+.workout-row time { color: var(--muted); font-size: .77rem; }
+.workout-row strong { overflow-wrap: anywhere; }
+.workout-row > .icon { width: 18px; height: 18px; color: var(--muted); }
+.workout-item[open] > .workout-row > .icon { transform: rotate(180deg); }
+.workout-meta { display: flex; flex-wrap: wrap; gap: 5px; }
+.workout-content:not(:empty) { padding: 12px 14px 14px; }
+.workout-content > .program-detail { margin-top: 0; }
+.workout-report, .workout-report-link { margin-bottom: 12px; }
+[data-workout-wellbeing] { display: grid; gap: 10px; }
+@media (max-width: 580px) {
+  .workout-row { grid-template-columns: minmax(0, 1fr) 18px; gap: 5px 10px; }
+  .workout-row strong, .workout-meta { grid-column: 1; }
+  .workout-row > .icon { grid-column: 2; grid-row: 1 / span 3; }
+}
 .record-title { display: grid; grid-template-columns: 65px minmax(0, 1fr) auto; gap: 9px; align-items: center; font-size: .87rem; overflow-wrap: anywhere; }
 .record-title time { color: var(--muted); font-size: .76rem; }
 .record-note { font-size: .82rem; line-height: 1.5; color: var(--muted); margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }

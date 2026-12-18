@@ -88,3 +88,54 @@
   <label>Описание<textarea name="recovery_instructions" rows="2" maxlength="800">{{ workout.recovery_instructions if workout else '' }}</textarea></label>
 </details>
 {% endmacro %}
+
+
+{% macro exercise_results_fields(workout, log=none) %}
+<input type="hidden" name="exercise_results" value="{{ (log.exercise_results if log else [])|tojson|forceescape }}">
+{% if workout and workout.prescription %}
+<details class="optional">
+  <summary>Результаты по упражнениям</summary>
+  <p class="help">Для одностороннего упражнения укажите объём на каждую сторону.</p>
+  {% for e in workout.prescription.exercises if e.phase == 'main' %}
+  {% set saved = (log.exercise_results|selectattr('exercise_id','equalto',e.exercise_id)|first|default({})) if log else {} %}
+  {% set field = 'repetitions' if e.repetitions else 'distance_m' if e.distance_m else 'work_seconds' %}
+  <div class="exercise-result-row" data-exercise-result="{{ e.exercise_id }}">
+    <strong>{{ e.name }}</strong><small>План · {{ e.volume }}</small>
+    <div class="field-pair">
+      <label>Подходов<input name="actual_sets__{{ e.exercise_id }}" data-result-field="completed_sets" type="number" min="0" max="12" value="{{ saved.get('completed_sets','') }}"></label>
+      <label>{{ 'Повторений в подходе' if e.repetitions else 'Метров за отрезок' if e.distance_m else 'Секунд на подход' }}<input name="actual_volume__{{ e.exercise_id }}" data-result-field="{{ field }}" type="number" min="0" max="{{ 100 if e.repetitions else 50000 if e.distance_m else 14400 }}" value="{{ saved.get(field) if saved.get(field) is not none else '' }}"></label>
+    </div>
+    {% if e.repetitions %}<label>Вес, кг<input name="actual_weight__{{ e.exercise_id }}" data-result-field="weight_kg" type="number" min="0" max="500" step="0.5" value="{{ saved.get('weight_kg') if saved.get('weight_kg') is not none else '' }}"></label>{% endif %}
+  </div>
+  {% endfor %}
+</details>
+{% endif %}
+{% endmacro %}
+
+{% macro quick_workout_report(athlete_id, workout, csrf) %}
+<details class="optional workout-report" id="report-{{ workout.id }}">
+  <summary>Отметить выполнение</summary>
+  <form class="stack" method="post" action="/athletes/{{ athlete_id }}/journal" data-journal>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="from_plan" value="true">
+    <input type="hidden" name="day" value="{{ workout.date }}">
+    <input type="hidden" name="workout_id" value="{{ workout.id }}">
+    <div class="field-pair">
+      <label>Выполнение<select name="status"><option>Выполнено</option><option>Частично</option><option>Пропущено</option></select></label>
+      <label>Усилие от 0 до 10<input type="number" name="rpe" min="0" max="10" inputmode="numeric" required></label>
+    </div>
+    <fieldset data-workout-wellbeing>
+      <legend>Самочувствие за день <small>по желанию</small></legend>
+      <div class="field-pair">
+        <label>Усталость от 1 до 10<input type="number" name="fatigue" min="1" max="10" inputmode="numeric"></label>
+        <label>Качество сна от 1 до 10<input type="number" name="sleep_quality" min="1" max="10" inputmode="numeric"></label>
+      </div>
+      <label class="checkbox"><input type="checkbox" name="has_pain" value="true"> Была боль или дискомфорт</label>
+      <label>Комментарий о боли<textarea name="pain" rows="2" maxlength="800"></textarea></label>
+    </fieldset>
+    <label>Заметки<textarea name="notes" rows="2" maxlength="800"></textarea></label>
+    {{ exercise_results_fields(workout) }}
+    <button class="button primary" type="submit">Сохранить отчёт</button>
+  </form>
+</details>
+{% endmacro %}

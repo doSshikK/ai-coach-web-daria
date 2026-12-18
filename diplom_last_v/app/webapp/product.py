@@ -62,6 +62,8 @@ NOTICES = {
     "plan": "План обновлён.",
     "removed": "Тренировка удалена из плана.",
     "journal": "Тренировка записана в журнал.",
+    "workout_report": "Отчёт о тренировке сохранён.",
+    "workout_report_exists": "Отчёт об этой тренировке уже сохранён.",
     "checkin": "Самочувствие сохранено.",
     "analysis": "Анализ сохранён. Проверьте результат.",
     "analysis_cached": "Открыт готовый черновик по этим данным. Проверьте и утвердите его либо измените условия запроса.",
@@ -384,8 +386,13 @@ class JournalForm(BaseModel):
     log_id: int | None = Field(default=None, ge=1)
     submission_key: Annotated[str, StringConstraints(min_length=16, max_length=80)] | None = None
     exercise_results: Annotated[str,StringConstraints(max_length=10000)] = "[]"
+    from_plan: bool = False
+    fatigue: Rating | None = None
+    sleep_quality: Rating | None = None
+    has_pain: bool = False
+    pain: Detail = ""
 
-    @field_validator("workout_id", "rpe", "log_id", "submission_key", mode="before")
+    @field_validator("workout_id", "rpe", "log_id", "submission_key", "fatigue", "sleep_quality", mode="before")
     @classmethod
     def empty_number(cls, value):
         return None if value == "" else value
@@ -394,6 +401,12 @@ class JournalForm(BaseModel):
     def validate_entry(self):
         if (self.status != "Пропущено" and self.rpe is None) or (self.workout_id is None and not self.title):
             raise ValueError("Укажите тренировку и усилие для выполненного занятия.")
+        if self.from_plan and (self.workout_id is None or self.log_id is not None):
+            raise ValueError("Для отчёта из плана выберите назначенную тренировку.")
+        if any((self.fatigue, self.sleep_quality, self.has_pain, self.pain)) and (
+            self.fatigue is None or self.sleep_quality is None
+        ):
+            raise ValueError("Для отметки самочувствия укажите усталость и качество сна.")
         return self
 
 
@@ -948,11 +961,16 @@ def athlete_page(
         )
     elif tab == "plan":
         context["plan_day"] = (day if day and today <= day <= today + timedelta(days=366) else today).isoformat()
-        context["workouts"] = db.execute(
-            """SELECT w.*, EXISTS(SELECT 1 FROM workout_logs WHERE workout_id = w.id) AS logged
-               FROM workouts AS w WHERE w.athlete_id = %s AND w.date >= %s ORDER BY w.date, w.id""",
-            (athlete_id, today.isoformat()),
+        workouts = db.execute(
+            """SELECT w.*, l.id AS log_id, l.date AS log_date, l.status AS log_status
+               FROM workouts AS w LEFT JOIN workout_logs AS l ON l.workout_id = w.id AND l.athlete_id = w.athlete_id
+               WHERE w.athlete_id = %s AND w.date >= %s ORDER BY w.date, w.id""",
+            (athlete_id, today.isoformat() if coach else context["history_start"]),
         ).fetchall()
+        context["workouts"] = [workout for workout in workouts if workout["date"] >= today.isoformat()]
+        context["past_workouts"] = [
+            workout for workout in reversed(workouts) if workout["date"] < today.isoformat()
+        ]
     elif tab == "journal":
         args = (athlete_id, context["history_start"], today.isoformat())
         context["journal"], context["checkins"] = store.journal_entries(db, athlete_id, today)
@@ -1163,6 +1181,8 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
     require(account, "athlete")
     athlete_for(db, account, athlete_id)
     check_log_date(form.day)
+    journal_url = profile_url(athlete_id, "journal")
+    plan_url = f'{profile_url(athlete_id, "plan")}#workout-{form.workout_id}'
     title = form.title
     try:
         raw_results=json.loads(form.exercise_results)
@@ -1190,6 +1210,8 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
                 raise HTTPException(404, "Тренировка не найдена в вашем плане.")
             if workout["date"] > store.today().isoformat():
                 raise HTTPException(422, "Запись можно добавить после наступления даты тренировки.")
+            if form.from_plan and workout["date"] != form.day.isoformat():
+                raise HTTPException(409, "Дата тренировки изменилась. Откройте план ещё раз.")
             title = workout["title"]
             allowed={r['exercise_id'] for r in workout['prescription'].get('exercises',[]) if r['phase']=='main'}
             if any(r['exercise_id'] not in allowed for r in exercise_results):
@@ -1206,14 +1228,33 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
             if form.workout_id is not None and db.execute(
                 "SELECT 1 FROM workout_logs WHERE athlete_id = %s AND workout_id = %s", (athlete_id, form.workout_id),
             ).fetchone():
-                return redirect(profile_url(athlete_id, "journal") + f"&planned={form.workout_id}#log-workout", "existing_log")
-            db.execute(
+                existing_url = plan_url if form.from_plan else f"{journal_url}&planned={form.workout_id}#log-workout"
+                return redirect(existing_url, "workout_report_exists" if form.from_plan else "existing_log")
+            inserted = db.execute(
                 """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe, notes, submission_key, exercise_results)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (athlete_id, submission_key) WHERE submission_key IS NOT NULL DO NOTHING""",
                 (athlete_id, form.workout_id, *values, form.submission_key, Jsonb(exercise_results)),
-            )
-    return redirect(profile_url(athlete_id, "journal"), "journal")
+            ).rowcount
+            if not inserted:
+                return redirect(journal_url, "journal")
+        if form.fatigue is not None and form.sleep_quality is not None:
+            save_checkin(db, athlete_id, CheckinForm(
+                day=form.day, fatigue=form.fatigue, sleep_quality=form.sleep_quality,
+                has_pain=form.has_pain, pain=form.pain,
+            ), keep_pain=True)
+    return redirect(plan_url, "workout_report") if form.from_plan else redirect(journal_url, "journal")
+
+
+def save_checkin(db: psycopg.Connection, athlete_id: int, form: CheckinForm, *, keep_pain: bool = False):
+    pain = form.pain or ("В опросе отмечена боль." if form.has_pain else "")
+    db.execute(
+        """INSERT INTO checkins (athlete_id, date, fatigue, sleep_quality, pain) VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (athlete_id, date) DO UPDATE SET fatigue = excluded.fatigue,
+               sleep_quality = excluded.sleep_quality,
+               pain = CASE WHEN %s AND excluded.pain = '' THEN checkins.pain ELSE excluded.pain END""",
+        (athlete_id, form.day.isoformat(), form.fatigue, form.sleep_quality, pain, keep_pain),
+    )
 
 
 @app.post("/athletes/{athlete_id}/checkins")
@@ -1221,14 +1262,8 @@ def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, a
     require(account, "athlete")
     athlete_for(db, account, athlete_id)
     check_log_date(form.day)
-    pain = form.pain or ("В опросе отмечена боль." if form.has_pain else "")
     with store.write(db, athlete_id):
-        db.execute(
-            """INSERT INTO checkins (athlete_id, date, fatigue, sleep_quality, pain) VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (athlete_id, date) DO UPDATE SET fatigue = excluded.fatigue,
-                   sleep_quality = excluded.sleep_quality, pain = excluded.pain""",
-            (athlete_id, form.day.isoformat(), form.fatigue, form.sleep_quality, pain),
-        )
+        save_checkin(db, athlete_id, form)
     return redirect(profile_url(athlete_id, "journal") + f"&checkin_day={form.day.isoformat()}#checkin-form", "checkin")
 
 

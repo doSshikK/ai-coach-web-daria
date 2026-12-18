@@ -38,9 +38,14 @@ function confirmJournalNavigation() {
 function openLinkedDetails() {
   if (!location.hash) return;
   const target = document.getElementById(location.hash.slice(1));
+  let revealed = false;
   for (let section = target; section; section = section.parentElement) {
-    if (section.tagName === "DETAILS") section.open = true;
+    if (section.tagName === "DETAILS" && !section.open) {
+      section.open = true;
+      revealed = true;
+    }
   }
+  if (revealed) target.scrollIntoView();
 }
 openLinkedDetails();
 document.addEventListener("invalid", event => {
@@ -108,8 +113,10 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
   function updateFields() {
     rpe.disabled = status.value === "Пропущено";
     rpe.required = !rpe.disabled;
-    title.disabled = Boolean(workout?.value);
-    title.required = !title.disabled;
+    if (title) {
+      title.disabled = Boolean(workout?.value);
+      title.required = !title.disabled;
+    }
   }
   status.addEventListener("change", updateFields);
   workout?.addEventListener("change", updateFields);
@@ -133,6 +140,18 @@ for (const form of document.querySelectorAll("form[data-journal]")) {
       window.location.assign(url);
     });
   }
+}
+
+for (const group of document.querySelectorAll("[data-workout-wellbeing]")) {
+  const {fatigue, sleep_quality: sleep, has_pain: hasPain, pain} = group.closest("form").elements;
+  function updateWellbeing() {
+    const required = Boolean(fatigue.value || sleep.value || hasPain.checked);
+    fatigue.required = sleep.required = required;
+    pain.disabled = !hasPain.checked;
+    pain.closest("label").hidden = !hasPain.checked;
+  }
+  group.addEventListener("input", updateWellbeing);
+  updateWellbeing();
 }
 
 for (const form of document.querySelectorAll("form[data-checkin]")) {
