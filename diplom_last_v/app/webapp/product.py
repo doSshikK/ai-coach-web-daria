@@ -179,6 +179,9 @@ def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: d
                        "Обновите разбор по данным на сегодня." if created_day != today else
                        "Журнал, план или настройки спортсмена изменились после этого разбора. "
                        "Обновите разбор перед утверждением.")
+        elif data['status'] == 'draft_ready' and data.get('health_review') and not data.get('goal_checked'):
+            reason, title = 'method', 'Нужно пересобрать черновик'
+            message = 'Обновите черновик, чтобы проверить основную часть по цели спортсмена.'
         elif data["status"] == "draft_ready" and data.get("method_check", {}).get("status") not in ('passed', 'manual'):
             reason, title = "method", "Нужна проверка методики"
             message = "Повторите разбор: этому черновику нужна дополнительная проверка методики перед утверждением."
@@ -1664,6 +1667,8 @@ async def edit_draft_session(
     if not row or athlete.get('training_paused'):
         raise HTTPException(409, "Откройте актуальный черновик.")
     original = row['result']
+    if original.get('health_review') and not original.get('goal_checked'):
+        raise HTTPException(409, 'Обновите черновик и проверьте основную часть по цели спортсмена.')
     today = store.today()
     week = store.report_week(store.snapshot(db, athlete, today), athlete, original)
     if store.fingerprint(week) != row['snapshot_hash']:
@@ -1761,6 +1766,8 @@ def review_analysis(
                 raise HTTPException(409, "Есть более новый разбор. Откройте последний результат перед утверждением.")
             if result["status"] != "draft_ready":
                 raise HTTPException(409, "Сначала проверьте причину передачи и обновите данные.")
+            if result.get('health_review') and not result.get('goal_checked'):
+                raise HTTPException(409, 'Обновите черновик и проверьте основную часть по цели спортсмена.')
             check = result.get('method_check', {}).get('status')
             if check == 'manual' and not confirm_method:
                 message = ('Подтвердите проверку ограничений, допустимости упражнений и нагрузки.'

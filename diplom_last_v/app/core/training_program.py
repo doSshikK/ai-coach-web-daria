@@ -127,8 +127,8 @@ def materialize(program: ProgramContent, week: dict) -> dict:
     review = week.get('health_review')
     if review:
         allowed.intersection_update(review['exercise_ids'])
-        if review['hold'] or any(entry.effort > 3 or entry.sets > 2 for entry in program.exercises):
-            raise ValueError('Черновик требует проверки допустимой нагрузки. Допустимы только лёгкие варианты из каталога.')
+        if review['hold'] or any(entry.effort > review['max_effort'] or entry.sets > review['max_sets'] for entry in program.exercises):
+            raise ValueError('Объём или усилие превышает ограничения этого черновика для проверки тренером.')
     phases=Counter(e.phase for e in program.exercises)
     if any(not phases[phase] for phase in PHASES):
         raise ValueError('Нужны разминка, основная часть и завершение с конкретными упражнениями.')

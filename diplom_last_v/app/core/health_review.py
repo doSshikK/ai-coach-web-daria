@@ -17,17 +17,28 @@ ALARM = re.compile(
 )
 REGIONS = {
     'плечевой пояс': (r'плеч|локот|локт|запяст|кист', {'shoulder_warmup', 'wall_pushup', 'band_row', 'bird_dog',
-                       'dead_bug', 'thoracic_rotation', 'chest_stretch', 'cycling', 'march'}),
+                       'dead_bug', 'thoracic_rotation', 'chest_stretch', 'cycling', 'march',
+                       'db_floor_press', 'chest_supported_row', 'db_press'}),
     'спина': (r'поясниц|спин|позвоноч|крестц', {'glute_bridge', 'dead_bug', 'bird_dog', 'thoracic_rotation',
-              'hamstring_stretch', 'cycling', 'band_row', 'side_lying_abduction'}),
+              'hamstring_stretch', 'cycling', 'band_row', 'side_lying_abduction', 'chair_squat', 'heel_slide'}),
     'ноги и таз': (r'колен|бедр|таз|голен|лодыж|стоп|щиколот', {'easy_walk', 'relax', 'march', 'calf_raise',
-                   'glute_bridge', 'cycling', 'dead_bug', 'bird_dog', 'hamstring_stretch', 'side_lying_abduction'}),
+                   'glute_bridge', 'cycling', 'dead_bug', 'bird_dog', 'hamstring_stretch', 'side_lying_abduction',
+                   'chair_squat', 'seated_leg_curl', 'leg_extension', 'hip_abduction', 'heel_slide'}),
 }
 REVIEW_EXERCISES = frozenset({
     'easy_walk', 'relax', 'march', 'shoulder_warmup', 'calf_raise', 'side_lying_abduction',
     'glute_bridge', 'dead_bug', 'wall_pushup', 'band_row', 'bird_dog', 'cycling',
-    'thoracic_rotation', 'chest_stretch', 'hamstring_stretch',
+    'thoracic_rotation', 'chest_stretch', 'hamstring_stretch', 'seated_leg_curl',
+    'leg_extension', 'hip_abduction', 'chair_squat', 'heel_slide', 'db_floor_press', 'chest_supported_row', 'db_press',
 })
+TRIGGERS = {
+    'плечевой пояс': (r'над головой|жим\w*\s+(?:сверху|вверх|стоя)|армейск\w*\s+жим',
+                     'Вертикальные жимы и нагрузка над головой',
+                     {'shoulder_warmup', 'bird_dog', 'dead_bug', 'thoracic_rotation', 'chest_stretch', 'march'}),
+    'спина': (r'станов\w*|румынск\w*\s+тяг|наклон\w*\s+с\s+(?:весом|отягощени\w*)',
+              'Становые тяги и наклоны с отягощением', {'bird_dog', 'dead_bug', 'thoracic_rotation', 'hamstring_stretch', 'band_row'}),
+}
+GENERAL_PAIN = re.compile(r'\b(?:в покое|постоянн\w*|люб\w* движен\w*|болит при ходьбе|после операц\w*)\b')
 
 
 def symptom_text(value: str) -> str:
@@ -49,19 +60,22 @@ def assess_health(week: dict) -> dict | None:
         if clean.strip('.! ') not in NO_LIMITATIONS and (SYMPTOM.search(clean) or ALARM.search(clean)):
             sources.append((note, clean, False))
     rules = week['coach_rules']
+    recovery_flag = any(item['fatigue'] >= rules['review_fatigue_at'] or item['sleep_quality'] <= rules['review_sleep_at']
+                        for item in week['wellbeing_log'])
     for item in week['wellbeing_log']:
         if item.get('pain') or item.get('pain_location') or item.get('pain_intensity'):
             text = ' · '.join(filter(None, (item.get('pain', ''), item.get('pain_location', ''))))
             sources.append((text, symptom_text(text), (item.get('pain_intensity') or 0) >= 7))
     if not sources:
-        if any(item['fatigue'] >= rules['review_fatigue_at'] or item['sleep_quality'] <= rules['review_sleep_at']
-               for item in week['wellbeing_log']):
+        if recovery_flag:
             return {'title': 'Самочувствие требует проверки тренером', 'notes': [], 'regions': [],
-                    'hold': False, 'exercise_ids': sorted(REVIEW_EXERCISES)}
+                    'hold': False, 'exercise_ids': sorted(REVIEW_EXERCISES), 'max_effort': 3, 'max_sets': 2}
         return None
 
     regions = set()
-    allowed = set(REVIEW_EXERCISES)
+    blocked = set()
+    triggers = set()
+    broad = set()
     urgent = False
     unspecified = False
     for _, clean, severe in sources:
@@ -70,8 +84,19 @@ def assess_health(week: dict) -> dict | None:
         unspecified |= not found
         for region in found:
             regions.add(region)
-            allowed.difference_update(REGIONS[region][1])
+            clauses = re.split(r'[.;\n]|,\s*(?=а\s|но\s|поясниц|спин|плеч)', clean)
+            related = [clause for clause in clauses if re.search(r'\b(?:' + REGIONS[region][0] + r')', clause)]
+            trigger = TRIGGERS.get(region)
+            if (trigger and not GENERAL_PAIN.search(clean) and related
+                    and all(re.search(trigger[0], clause) for clause in related)):
+                triggers.add(trigger[1])
+                blocked.update(trigger[2])
+            else:
+                broad.add(region)
+                blocked.update(REGIONS[region][1])
+    targeted = bool(triggers and not (broad or recovery_flag or unspecified or urgent))
     return {'title': 'Указана боль или травма. Требуется проверка тренером',
             'notes': list(dict.fromkeys(original for original, _, _ in sources if original)),
             'regions': sorted(regions), 'hold': urgent or unspecified, 'urgent': urgent,
-            'exercise_ids': sorted(allowed)}
+            'triggers': sorted(triggers), 'exercise_ids': sorted(REVIEW_EXERCISES - blocked),
+            'max_effort': 5 if targeted else 3, 'max_sets': 3 if targeted else 2}

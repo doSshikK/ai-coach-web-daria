@@ -8,22 +8,22 @@
 </div>{% endif %}
 {% endmacro %}
 
-{% macro editor_row(e=none, allowed_ids=none) %}
-<div class="program-editor-row" data-program-row><label>Упражнение<select data-exercise-id><option value="">Выберите упражнение</option>{% for choice in exercise_catalog if allowed_ids is none or choice.id in allowed_ids %}<option value="{{ choice.id }}" data-mode="{{ choice.mode }}" {% if e and e.exercise_id==choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}</select></label>
+{% macro editor_row(e=none, health=none) %}
+<div class="program-editor-row" data-program-row><label>Упражнение<select data-exercise-id><option value="">Выберите упражнение</option>{% for choice in exercise_catalog if not health or choice.id in health.exercise_ids %}<option value="{{ choice.id }}" data-mode="{{ choice.mode }}" {% if e and e.exercise_id==choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}</select></label>
 <label>Этап<select data-phase>{% for key,label in [('warmup','Разминка'),('main','Основная часть'),('cooldown','Завершение')] %}<option value="{{ key }}" {% if e and e.phase==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-<label>Подходы<input data-sets type="number" min="1" max="{{ 2 if allowed_ids is not none else 6 }}" value="{{ e.sets if e else 1 }}"></label>
+<label>Подходы<input data-sets type="number" min="1" max="{{ health.max_sets if health else 6 }}" value="{{ e.sets if e else 1 }}"></label>
 <label><span data-volume-label>Повторы / секунды / метры</span><input data-volume type="number" min="1" value="{{ (e.repetitions or e.work_seconds or e.distance_m) if e else 10 }}"></label>
 <label>Отдых, сек<input data-rest type="number" min="0" max="300" value="{{ e.rest_seconds if e else 30 }}"></label>
-<label>Усилие<input data-effort type="number" min="1" max="{{ 3 if allowed_ids is not none else 7 }}" value="{{ e.effort if e else (3 if allowed_ids is not none else 4) }}"></label><button class="button secondary compact" type="button" data-remove-exercise>Убрать</button></div>
+<label>Усилие<input data-effort type="number" min="1" max="{{ health.max_effort if health else 7 }}" value="{{ e.effort if e else (health.max_effort if health else 4) }}"></label><button class="button secondary compact" type="button" data-remove-exercise>Убрать</button></div>
 {% endmacro %}
 
-{% macro program_editor(workout=none, allowed_ids=none) %}
+{% macro program_editor(workout=none, health=none) %}
 {% set p = workout.prescription if workout and workout.prescription else {} %}
 <details class="optional program-editor" data-program-editor {% if p %}open{% endif %}><summary>Конструктор упражнений</summary>
 <label class="checkbox"><input type="checkbox" data-program-enabled {% if p %}checked{% endif %}> Сохранить подробную программу с расчётом времени</label>
 <p class="help">В подробном режиме описание и минуты пересчитываются по упражнениям. <a href="/exercises" target="_blank" rel="noopener">Каталог с техникой</a></p>
 <input type="hidden" name="prescription_json" value=""><label>Задача занятия<input name="prescription_focus" maxlength="160" value="{{ p.focus or '' }}"></label>
-<div data-program-rows>{% if p %}{% for e in p.exercises %}{{ editor_row(e, allowed_ids) }}{% endfor %}{% else %}{{ editor_row(allowed_ids=allowed_ids) }}{% endif %}</div>
-<template data-program-template>{{ editor_row(allowed_ids=allowed_ids) }}</template><button class="button secondary" type="button" data-add-exercise>Добавить упражнение</button>
+<div data-program-rows>{% if p %}{% for e in p.exercises %}{{ editor_row(e, health) }}{% endfor %}{% else %}{{ editor_row(health=health) }}{% endif %}</div>
+<template data-program-template>{{ editor_row(health=health) }}</template><button class="button secondary" type="button" data-add-exercise>Добавить упражнение</button>
 <p class="help">Порядок: разминка, основная часть, завершение. Для одностороннего упражнения объём указывается на каждую сторону.</p></details>
 {% endmacro %}

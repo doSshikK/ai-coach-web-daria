@@ -147,9 +147,16 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
                'equipment_description': 'В зале — стандартные тренажёры. Дома — гантели.',
                'session_minutes': 45, 'min_rest_days': 1, 'coach_method': 'Доступные дни: понедельник, среда, пятница'}
     assert coach.post(path + '/profile', data=profile).status_code == 200
-    model = agent.DetailedWeekPlan(summary='Нужно проверить плечо и поясницу.', needs_review=True,
-                                   signals=[], questions=['Уточните допуск к нагрузке.'], sessions=[])
-    generator = AsyncMock(return_value=model)
+    def repeated_calf_draft(week, mode, **kwargs):
+        return agent.DetailedWeekPlan(summary='Одинаковые короткие занятия.', needs_review=False, signals=[], questions=[], sessions=[
+            DetailedSession(day_offset=day, title='Подъёмы на носки', focus='В зале: лёгкая нагрузка', reason='Лёгкая нагрузка.',
+                            exercises=[ExerciseSet(exercise_id=exercise, phase=phase, sets=sets, repetitions=reps,
+                                       work_seconds=seconds, distance_m=None, rest_seconds=30, effort=3)
+                                       for exercise, phase, sets, reps, seconds in (
+                                           ('easy_walk', 'warmup', 1, None, 300), ('calf_raise', 'main', 2, 12, None),
+                                           ('relax', 'cooldown', 1, None, 180))])
+            for day in agent.best_plan_offsets(week, 3)])
+    generator = AsyncMock(side_effect=repeated_calf_draft)
     monkeypatch.setattr(agent, 'request_draft', generator)
     page = coach.post(path + '/analysis', data={'mode': 'plan'})
     assert page.status_code == 200
@@ -159,17 +166,32 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
     result = row['payload']
     assert result['status'] == 'draft_ready' and len(result['draft_sessions']) == 3
     assert result['method_check']['status'] == 'manual' and set(result['health_review']['regions']) == {'плечевой пояс', 'спина'}
+    assert result['goal_checked'] and result['source'] == 'catalogue' and generator.await_count == 2
+    assert 'силовой цели' in generator.await_args_list[1].kwargs['revision']['issues'][0]
     assert 'Указана боль или травма. Требуется проверка тренером' in page.text
-    assert 'Уточните допуск к нагрузке.' in page.text
+    assert 'Становые тяги и наклоны с отягощением' in page.text
+    assert 'Вертикальные жимы и нагрузка над головой' in page.text
+    main_groups = set()
     for session in result['draft_sessions']:
         assert store.date.fromisoformat(session['date']).weekday() in (0, 2, 4)
+        assert 12 < session['minutes'] <= 45
+        main = {e['exercise_id'] for e in session['prescription']['exercises'] if e['phase'] == 'main'}
+        assert len(main) >= 2 and 'calf_raise' not in main
+        main_groups.add(frozenset(main))
         for exercise in session['prescription']['exercises']:
-            assert exercise['exercise_id'] not in {'db_rdl', 'kb_deadlift', 'db_press', 'lat_pulldown', 'supported_pullup'}
-            assert exercise['effort'] <= 3
+            assert exercise['exercise_id'] not in {'db_rdl', 'kb_deadlift', 'lat_pulldown', 'supported_pullup'}
+            assert exercise['effort'] <= 5
             assert not exercise['progression'] or not exercise['progression']['ready']
+    assert len(main_groups) > 1
 
     assert result['draft_sessions'][0]['title'] not in athlete.get(path + '?tab=plan').text
     report_path = f"{path}/analyses/{row['id']}"
+    with store.connection() as db:
+        db.execute("UPDATE analyses SET result = result - 'goal_checked' WHERE id = %s", (row['id'],))
+    assert 'Нужно пересобрать черновик' in coach.get(path + '?tab=analysis').text
+    assert coach.post(report_path + '/review', data={'review': 'approved', 'confirm_method': 'true'}).status_code == 409
+    with store.connection() as db:
+        db.execute('UPDATE analyses SET result = %s WHERE id = %s', (Jsonb(result), row['id']))
     session = result['draft_sessions'][0]
     fields = [{key: exercise[key] for key in ExerciseSet.model_fields} for exercise in session['prescription']['exercises']]
     fields[1].update(exercise_id='db_rdl', repetitions=8, work_seconds=None)

@@ -22,6 +22,25 @@ TEXT_GOALS = (
     ('flexibility', r'гибкост|растяжк|подвижност'), ('endurance', r'выносливост|пробежать'),
 )
 PLACE_FOCUS = {'gym': 'В зале', 'home': 'Дома', 'outdoors': 'На улице', 'pool': 'В бассейне', 'other': 'Другое место'}
+HEALTH_MAIN_GROUPS = {
+    'pull': ('chest_supported_row', 'cable_row', 'db_row', 'band_row'),
+    'push': ('db_floor_press', 'db_press', 'wall_pushup'),
+    'legs_front': ('leg_extension', 'chair_squat'),
+    'legs_back': ('seated_leg_curl', 'glute_bridge'),
+    'legs_hip': ('hip_abduction', 'side_lying_abduction'),
+    'core': ('heel_slide', 'dead_bug', 'bird_dog'),
+}
+STRENGTH_GOALS = {
+    'whole_body': frozenset(HEALTH_MAIN_GROUPS) - {'core'},
+    'back': {'pull'}, 'glutes': {'legs_hip', 'legs_back'}, 'legs': {'legs_front', 'legs_back', 'legs_hip'}, 'core': {'core'},
+}
+HEALTH_DAY_GROUPS = (
+    ('pull', 'legs_front', 'push', 'legs_hip', 'legs_back', 'core'),
+    ('legs_back', 'legs_hip', 'legs_front', 'core', 'pull', 'push'),
+    ('push', 'pull', 'legs_back', 'core', 'legs_front', 'legs_hip'),
+)
+HEALTH_GROUP_LABELS = {'pull': 'спина', 'push': 'жимовые движения', 'legs_front': 'мышцы ног',
+                       'legs_back': 'задняя поверхность бедра', 'legs_hip': 'ягодицы', 'core': 'корпус'}
 
 
 def reserve_goals(profile):
@@ -101,13 +120,54 @@ def reserve_sessions(week, offsets):
     return sessions
 
 
+def relevant_strength_groups(profile):
+    if profile.get('activity') in ('running', 'cycling', 'swimming'):
+        return set()
+    return STRENGTH_GOALS.get(reserve_goals(profile)[0], set())
+
+
+def health_main_groups(exercise_ids):
+    return [group for group, keys in HEALTH_MAIN_GROUPS.items() if not exercise_ids.isdisjoint(keys)]
+
+
+def verify_health_plan_quality(week, sessions):
+    profile = week['training_profile']
+    relevant = relevant_strength_groups(profile)
+    if not relevant:
+        return
+    primary = reserve_goals(profile)[0]
+    main = [{row['exercise_id'] for row in session['prescription']['exercises'] if row['phase'] == 'main'}
+            for session in sessions]
+    groups = [set(health_main_groups(keys)) for keys in main]
+    if any(not selection for selection in groups) or not any(selection & relevant for selection in groups):
+        raise ValueError('Основная часть не соответствует силовой цели. Нужны конкретные упражнения по цели.')
+    if primary == 'whole_body':
+        combined = set().union(*groups)
+        if len(combined & relevant) < 2 or any(len(selection) < 2 for selection in groups):
+            raise ValueError('Для силового плана на всё тело нужны несколько упражнений из разных групп в каждом занятии.')
+    method = week.get('coach_method', '') + '\n' + week.get('request_notes', '')
+    repeats_requested = re.search(r'одинаков\w+ (?:состав|тренировк)|одну и ту же тренировку', method, re.IGNORECASE)
+    if len(main) > 1 and all(keys == main[0] for keys in main[1:]) and not repeats_requested:
+        inventory = equipment_by_place(profile)
+        places = {session['prescription']['place'] for session in sessions}
+        allowed = set(week['health_review']['exercise_ids'])
+        alternatives = {item['id'] for item in eligible(profile) if item['id'] in allowed
+                        and places.intersection(exercise_places(item, inventory))}
+        purposeful_ids = {key for keys in HEALTH_MAIN_GROUPS.values() for key in keys}
+        if (alternatives & purposeful_ids) - main[0]:
+            raise ValueError('Основная часть всех занятий совпадает. Распределите упражнения и акценты по дням.')
+
+
 def reserve_health_sessions(week, offsets):
     profile = week['training_profile']
     places = weekly_places(profile, week.get('request_notes', ''))
     inventory = {key: items for key, items in equipment_by_place(profile).items() if key in places}
-    allowed = set(week['health_review']['exercise_ids'])
+    review = week['health_review']
+    allowed = set(review['exercise_ids'])
     catalogue = [item for item in eligible(profile) if item['id'] in allowed]
     priorities = [key for goal in reserve_goals(profile) for group in FOCUS_BY_GOAL[goal][1:] for key in group]
+    relevant = relevant_strength_groups(profile)
+    whole_body = reserve_goals(profile)[0] == 'whole_body'
     minutes = min(week['session_minutes'], week.get('hard_limits', {}).get('max_session_minutes', week['session_minutes']))
     sessions = []
     for index, offset in enumerate(offsets):
@@ -119,18 +179,41 @@ def reserve_health_sessions(week, offsets):
             preferred = (*priorities, 'easy_walk', 'cycling', 'calf_raise', 'thoracic_rotation', 'chest_stretch', 'march')
             if profile.get('activity') in ('running', 'cycling', 'swimming'):
                 preferred = [key for key in preferred if BY_ID[key]['activity'] == profile['activity']]
-            main = next((key for key in preferred if key in available), None)
-            if not (warmup and main and cooldown) or minutes < 7 or place == 'pool':
+            if not (warmup and cooldown) or minutes < 7 or place == 'pool':
                 continue
-            blocks = [entry(warmup, 'warmup', 1, 0, 180, 0, 2),
-                      entry(main, 'main', 1, 6, 30 if '_stretch' in main else min(180, 60 * minutes - 390), 0, 3),
-                      entry(cooldown, 'cooldown', 1, 0, 120, 0, 2)]
-            if sum(seconds_for(block, profile) for block in blocks) + 90 > minutes * 60:
+            if relevant:
+                ordered = HEALTH_DAY_GROUPS[index % len(HEALTH_DAY_GROUPS)]
+                ordered = sorted(ordered, key=lambda group: group not in relevant)
+                main = [next((key for key in HEALTH_MAIN_GROUPS[group] if key in available), None) for group in ordered]
+                main = [key for key in main if key]
+                desired = 4 if whole_body and index % 3 == 0 else 2 if index % 3 == 1 and len(main) == 3 else 3
+                main = main[:desired]
+                if not main or not relevant.intersection(health_main_groups(set(main))):
+                    continue
+            else:
+                main = [key for key in dict.fromkeys(preferred) if key in available][:2]
+            budget = minutes * 60 - 180 - 120 - 45
+            blocks = []
+            for key in main:
+                sets = review['max_sets'] if profile['level'] != 'beginner' else 2
+                for count in range(sets, 0, -1):
+                    seconds = min(45 if '_stretch' in key else 180, max(10, budget - 45))
+                    block = entry(key, 'main', count, 10, seconds, 75 if BY_ID[key]['mode'] == 'reps' else 20,
+                                  review['max_effort'])
+                    cost = seconds_for(block, profile) + 45
+                    if cost <= budget:
+                        blocks.append(block)
+                        budget -= cost
+                        break
+            if not blocks or (whole_body and relevant and len(blocks) < 2):
                 continue
-            name = BY_ID[main]['name']
+            groups = health_main_groups({block.exercise_id for block in blocks})
+            focus = ', '.join(HEALTH_GROUP_LABELS[group] for group in groups) or BY_ID[blocks[0].exercise_id]['name'].lower()
+            name = f'Силовые · {focus}' if relevant else BY_ID[blocks[0].exercise_id]['name']
             sessions.append(DetailedSession(day_offset=offset, title=name,
-                focus=f'{PLACE_FOCUS[place]}: лёгкая нагрузка в пределах указанного объёма.',
-                reason='Вариант для тренера с учётом отмеченных ограничений и доступного инвентаря.', exercises=blocks))
+                focus=f'{PLACE_FOCUS[place]}: {focus}.',
+                reason='Рабочая часть подобрана по цели и инвентарю. Допустимость нагрузки проверяет тренер.',
+                exercises=[entry(warmup, 'warmup', 1, 0, 180, 0, 2), *blocks, entry(cooldown, 'cooldown', 1, 0, 120, 0, 2)]))
             break
     return sessions
 
