@@ -236,7 +236,7 @@
       <a class="text-link" href="/settings#method-settings">Методика</a>
       <a class="text-link" href="/exercises">Упражнения</a>
     </div>
-    {% if retry %}<p class="analysis-state-message" role="alert">ИИ не вернул корректный черновик. Попробуйте ещё раз.</p>{% endif %}
+    {% if retry %}<p class="analysis-state-message" role="alert">{{ 'Сервис ИИ достиг лимита запросов. Анкета сохранена. Попробуйте позже.' if retry.quota else 'ИИ не вернул корректный черновик. Попробуйте ещё раз.' }}</p>{% endif %}
     <form method="post" action="/athletes/{{ athlete.id }}/analysis" class="stack" data-async-label="ИИ готовит черновик…">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <details class="optional"{% if retry.notes %} open{% endif %}>
@@ -265,8 +265,12 @@
         <span class="meta">{{ item.created_at|stamp }}</span>
       </div>
       {% if item.blocked_reason %}<div class="analysis-state-message" role="note">{{ item.blocked_message }}</div>{% endif %}
+      {% if data.draft_sessions %}
+      <h2>План на 7 дней</h2>
+      {% else %}
       <p class="profile-sport">{{ 'План недели' if data.kind == 'plan' else 'Разбор недели' }}</p>
       <h2>{{ data.summary }}</h2>
+      {% endif %}
       {% if data.request_notes %}<details class="signal-evidence"><summary>Указания</summary><p class="record-note">{{ data.request_notes }}</p></details>{% endif %}
       {% if data.method_check %}<details class="signal-evidence"><summary>{{ 'Дополнительная проверка методики пройдена' if data.method_check.status == 'passed' else 'Нужно уточнить условия методики' }}</summary><ul class="analysis-list">{% for check in data.method_check.checks %}<li>{{ check|replace('max_session_minutes','лимит длительности')|replace('hard_limits','числовые ограничения')|replace('coach_method','методика тренера')|replace('planning_calendar','календарь') }}</li>{% endfor %}</ul><p class="help">Содержание сверено ИИ с условиями карточки. Окончательное решение принимает тренер.</p></details>{% endif %}
       {% if data.signals %}<h3>Наблюдения</h3><ul class="analysis-list">{% for signal in data.signals %}<li>{{ signal.observation }}{% if signal.evidence %}<details class="signal-evidence"><summary>Записи, на которые опирается вывод</summary>{% for record in signal.evidence %}<p>{{ record.date|day }} · {% if record.title is defined %}{{ record.title }} · {{ record.status }}{% if record.rpe is not none %} · RPE {{ record.rpe }}{% endif %}{% if record.notes %} · {{ record.notes }}{% endif %}{% else %}Усталость {{ record.fatigue }}/10 · сон {{ record.sleep_quality }}/10{% if record.pain %} · {{ record.pain }}{% endif %}{% endif %}</p>{% endfor %}</details>{% endif %}</li>{% endfor %}</ul>{% endif %}

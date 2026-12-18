@@ -58,6 +58,10 @@ def retry_delay(response):
     return delay+.5 if 0<delay<=60 else 0
 
 
+class GroqRateLimited(ModelUnavailable):
+    """Groq reported a request or token limit after the bounded wait."""
+
+
 class StructuredResponseError(ModelUnavailable):
     """The provider rejected the generated JSON, rather than the request configuration."""
 
@@ -100,7 +104,8 @@ async def complete(
                     await asyncio.sleep(delay)
                 else:break
         if response.status_code in (401,403):raise ModelUnavailable('Groq отклонил ключ или доступ. Проверьте API Key в .env.')
-        if response.status_code==429:raise ModelUnavailable('Groq сообщил об ограничении запросов или квоты. Повторите позже и проверьте лимиты аккаунта.')
+        if response.status_code == 429:
+            raise GroqRateLimited('Groq сообщил об ограничении запросов или квоты.')
         if response.status_code==400 and response.json().get('error',{}).get('code')=='json_validate_failed':
             raise StructuredResponseError('Groq не смог сформировать ответ по JSON-схеме.')
         if response.status_code!=200:raise ModelUnavailable(f'Groq вернул ошибку HTTP {response.status_code}. План не изменён.')

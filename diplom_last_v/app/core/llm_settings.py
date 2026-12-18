@@ -9,6 +9,7 @@ from dotenv import dotenv_values
 
 ENV_PATH=Path(__file__).resolve().parents[3]/'.env'
 DEFAULT_GROQ_MODEL='openai/gpt-oss-120b'
+GROQ_BACKUP_MODELS = {DEFAULT_GROQ_MODEL: 'openai/gpt-oss-20b'}
 
 
 @dataclass(frozen=True)

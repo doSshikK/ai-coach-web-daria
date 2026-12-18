@@ -177,3 +177,29 @@ async def test_groq_json_retry_uses_object_mode_and_validates_locally(monkeypatc
     assert 'json_object' not in first.kwargs
     assert second.kwargs['json_object']
     assert 'verdict' in second.args[1][0]['content']
+
+
+@pytest.mark.asyncio
+async def test_quota_switches_to_backup_and_records_actual_model(monkeypatch):
+    monkeypatch.setattr(agent, 'settings', lambda: LLMSettings('groq', 'openai/gpt-oss-120b', 'test-key'))
+    call = AsyncMock(side_effect=[
+        agent.GroqRateLimited('Дневная квота'),
+        '{"verdict":"passed","checks":["Режим занятий"],"issues":[],"questions":[]}',
+    ])
+    monkeypatch.setattr(agent, 'groq_complete', call)
+    draft = await agent.request_json(agent.MethodReview, [{'role': 'user', 'content': 'Пример'}])
+    first, second = call.await_args_list
+    assert first.args[0].model == 'openai/gpt-oss-120b'
+    assert second.args[0].model == draft._model_used == 'openai/gpt-oss-20b'
+    assert first.args[1:] == second.args[1:]
+    assert draft.verdict == 'passed'
+
+
+@pytest.mark.asyncio
+async def test_quota_on_both_models_stops_cleanly(monkeypatch):
+    monkeypatch.setattr(agent, 'settings', lambda: LLMSettings('groq', 'openai/gpt-oss-120b', 'test-key'))
+    call = AsyncMock(side_effect=agent.GroqRateLimited('Дневная квота'))
+    monkeypatch.setattr(agent, 'groq_complete', call)
+    with pytest.raises(agent.GroqRateLimited):
+        await agent.request_json(agent.MethodReview, [])
+    assert call.await_count == 2

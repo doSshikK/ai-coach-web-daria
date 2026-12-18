@@ -234,3 +234,11 @@ async def test_profile_complaint_and_impossible_explicit_schedule_return_explana
     detailed_week['hard_limits']['min_rest_days'] = 1
     allowed_days = agent.available_weekdays(detailed_week)
     assert agent.available_plan_offsets(detailed_week, allowed_days, 3) == [(3, 5, 7)]
+
+
+def test_generated_stretch_is_shortened_before_review(detailed_week, concrete):
+    concrete.exercises[-1] = entry('glute_stretch', 'cooldown', seconds=120)
+    value = fit_program(concrete, detailed_week)
+    assert value['prescription']['exercises'][-1]['work_seconds'] == 60
+    assert value['prescription']['time_adjustments']
+    assert concrete.exercises[-1].work_seconds == 120

@@ -25,7 +25,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core.weekly import ModelUnavailable
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError
-from app.core.llm_settings import model_label
+from app.core.groq_api import GroqRateLimited
+from app.core.llm_settings import GROQ_BACKUP_MODELS, model_label
 from app.core.exercise_catalog import (
     ACTIVITIES, BY_ID, CATALOG, EQUIPMENT, EXCLUSION_TEXT_LENGTH, GOALS, LEVELS, PLACES,
     exercise_exclusions, selected_places,
@@ -1246,18 +1247,21 @@ async def run_analysis(
     request_week = {**week, "request_notes": request_notes} if request_notes else week
     previous=db.execute('SELECT snapshot_hash,result,review,created_at FROM analyses WHERE athlete_id=%s ORDER BY id DESC LIMIT 1',
                         (athlete_id,)).fetchone()
+    configured_model = model_label()
+    usable_models = {configured_model, GROQ_BACKUP_MODELS.get(configured_model, configured_model)}
     if (previous and previous['review']=='pending' and previous['snapshot_hash']==snapshot_hash
             and previous['created_at']>=int(time.time())-300
             and previous['result'].get('status')=='draft_ready'
             and previous['result'].get('kind')==mode
-            and previous['result'].get('model')==model_label()
+            and previous['result'].get('model') in usable_models
             and previous['result'].get('request_notes','')==request_notes
             and previous['result'].get('method_check',{}).get('status')=='passed'):
         return redirect(profile_url(athlete_id,'analysis'),'analysis_cached')
     try:
         result = await build_report(request_week, mode)
-    except ModelUnavailable:
-        request.state.analysis_retry = {"mode": mode, "notes": request_notes}
+    except ModelUnavailable as error:
+        quota = isinstance(error, GroqRateLimited)
+        request.state.analysis_retry = {"mode": mode, "notes": request_notes, "quota": quota}
         return athlete_page(request, athlete_id, db, account, tab="analysis")
     with store.write(db, athlete_id):
         current = store.snapshot(db, athlete_for(db, account, athlete_id), store.today())

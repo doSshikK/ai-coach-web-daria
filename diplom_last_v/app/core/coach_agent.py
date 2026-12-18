@@ -3,6 +3,7 @@
 import asyncio
 from datetime import date, timedelta
 from copy import deepcopy
+from dataclasses import replace
 from itertools import combinations
 import json
 import logging
@@ -13,9 +14,9 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, PrivateAttr, ValidationError
 
 from app.core.weekly import OLLAMA_CHAT_URL, ModelUnavailable
-from app.core.llm_settings import settings, model_label
+from app.core.llm_settings import GROQ_BACKUP_MODELS, settings, model_label
 from app.core.groq_api import complete as groq_complete
-from app.core.groq_api import StructuredResponseError
+from app.core.groq_api import GroqRateLimited, StructuredResponseError
 from app.core.exercise_catalog import GOALS, eligible, available_equipment, selected_places, exercise_exclusions
 from app.core.training_profile import BODY_CIRCUMFERENCES, TrainingProfile
 from app.core.training_program import DetailedSession, DetailedAdjustment, materialize, fit_program, verify_goal_coverage, validate_saved_prescription
@@ -271,15 +272,29 @@ def catalog_table(entries,columns):
 
 async def request_json_once(schema, messages: list, *, max_tokens: int = 5000, fallback: bool = False):
     config = settings()
-    if config.provider == "groq" and fallback:
-        format_message = {
-            "role": "system",
-            "content": "Верни объект JSON по этой схеме: "
-                       + json.dumps(schema.model_json_schema(), ensure_ascii=False, separators=(",", ":")),
-        }
-        content = await groq_complete(config, [format_message, *messages], max_tokens=max_tokens, json_object=True)
-    elif config.provider == "groq":
-        content = await groq_complete(config, messages, schema.model_json_schema(), max_tokens=max_tokens)
+    if config.provider == "groq":
+        response_schema = schema.model_json_schema()
+        if fallback:
+            format_message = {
+                "role": "system",
+                "content": "Верни объект JSON по этой схеме: "
+                           + json.dumps(response_schema, ensure_ascii=False, separators=(",", ":")),
+            }
+            args = ([format_message, *messages],)
+            kwargs = {"max_tokens": max_tokens, "json_object": True}
+        else:
+            args = (messages, response_schema)
+            kwargs = {"max_tokens": max_tokens}
+
+        try:
+            content = await groq_complete(config, *args, **kwargs)
+        except GroqRateLimited:
+            backup = GROQ_BACKUP_MODELS.get(config.model)
+            if backup is None:
+                raise
+            logger.info("Groq quota reached during %s, using backup model", schema.__name__)
+            config = replace(config, model=backup)
+            content = await groq_complete(config, *args, **kwargs)
     else:
         async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
             response = await client.post(OLLAMA_CHAT_URL, json={
@@ -637,6 +652,8 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
                     return candidate
                 try:
                     review = await review_method(week, candidate)
+                except GroqRateLimited:
+                    raise
                 except ModelUnavailable as error:
                     raise ModelUnavailable(f"Не удалось завершить проверку методики. {error} Черновик не сохранён.") from error
                 candidate["method_check"] = {

@@ -9,6 +9,7 @@ from typing import Annotated
 from app.core.exercise_catalog import BY_ID, eligible
 
 PHASES = {'warmup':'Разминка','main':'Основная часть','cooldown':'Завершение'}
+STRETCH_HOLD_LIMIT_SECONDS = 60
 Short = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=160)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=100)]
 
@@ -62,8 +63,8 @@ def seconds_for(entry: ExerciseSet, profile: dict) -> int:
     if mode == 'reps':
         work = entry.repetitions * spec['seconds_per_rep'] * spec['sides']
     elif mode == 'time':
-        if '_stretch' in entry.exercise_id and entry.work_seconds>60:
-            raise ValueError('Одно удержание растяжки не должно превышать лимит продукта 60 секунд; используйте короткие подходы.')
+        if '_stretch' in entry.exercise_id and entry.work_seconds > STRETCH_HOLD_LIMIT_SECONDS:
+            raise ValueError(f'Одно удержание растяжки не должно превышать {STRETCH_HOLD_LIMIT_SECONDS} секунд.')
         work = entry.work_seconds * spec['sides']
     else:
         pace = profile.get('pace_seconds') or profile.get('swim_pace_seconds_100m')
@@ -172,12 +173,14 @@ def materialize(program: ProgramContent, week: dict) -> dict:
 
 
 def fit_program(program: ProgramContent,week: dict) -> dict:
-    """Fit initial generated volume by reducing sets only; preserve every exercise and warm/cool work.
-
-    The trainer sees every reduction; the independent method review checks the final volume.
-    This is not a progression rule and is never applied silently to an existing saved workout.
-    """
-    program=program.model_copy(deep=True);changes=[]
+    """Reduce generated volume to the product limits before the independent method review."""
+    program = program.model_copy(deep=True)
+    changes = []
+    for entry in program.exercises:
+        if ('_stretch' in entry.exercise_id and entry.exercise_id in BY_ID
+                and (entry.work_seconds or 0) > STRETCH_HOLD_LIMIT_SECONDS):
+            entry.work_seconds = STRETCH_HOLD_LIMIT_SECONDS
+            changes.append(f"{BY_ID[entry.exercise_id]['name']} · удержание сокращено до {entry.work_seconds} сек.")
     for _ in range(24):
         try:
             result=materialize(program,week)
