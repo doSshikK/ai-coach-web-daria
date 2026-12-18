@@ -23,6 +23,7 @@ from app.core.exercise_catalog import (
 )
 from app.core.training_profile import BODY_CIRCUMFERENCES, TrainingProfile
 from app.core.training_program import DetailedSession, DetailedAdjustment, materialize, fit_program, verify_goal_coverage, validate_saved_prescription
+from app.core.reserve_plan import reserve_sessions
 
 MODEL = model_label()
 
@@ -276,6 +277,8 @@ def model_context(week: dict) -> dict:
         for offset in range(1, 8)
     ]
     context['current_plan']=[compact_session(s) for s in context.get('current_plan',[])]
+    if week.get('previous_plan'):
+        context['previous_plan'] = [compact_session(s) for s in week['previous_plan']]
     return context
 
 
@@ -413,6 +416,8 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             ' При боли, травме, противоречивых условиях или нехватке сведений needs_review=true, '
             'questions с конкретными вопросами тренеру и пустой список sessions/adjustments. '
             'training_profile — анкета: цели, уровень, место, оборудование, ограничения, исходные возможности. '
+            'previous_plan — ранее назначенные занятия, а training_log — фактически выполненные. '
+            'Если история есть, сохраняй уместную преемственность, но не считай назначение доказательством выполнения. '
             'age, height_cm, weight_kg учитывай, если заполнены. Не выводи из них диагнозы или рабочие веса. '
             'coach_method — обязательная методика тренера, request_notes — дополнения только на эту неделю. '
             'При конфликте не выдумывай решения и не отменяй методику. Используй даты и дни из planning_calendar. '
@@ -626,7 +631,55 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
     return handoff(result, "draft_ready", draft.summary, "Проверьте черновик. После утверждения занятия появятся в плане спортсмена.")
 
 
+def reserve_allowed(week: dict) -> bool:
+    profile = week.get('training_profile', {})
+    limitations = profile.get('limitations', '').casefold().replace('ё', 'е').strip().strip('.!')
+    if limitations not in ('нет', 'без ограничений', 'без жалоб', 'ограничений нет', 'жалоб нет',
+                           'ограничений нет со слов спортсмена', 'нет ограничений', 'нет жалоб',
+                           'ограничений и жалоб нет', 'жалоб и ограничений нет', 'нет ограничений и жалоб', '-'):
+        return False
+    notes = ' '.join([week.get('training_context', ''), week.get('request_notes', ''),
+                      *(item.get('notes', '') for item in week['training_log'])])
+    notes = re.sub(r'\b(?:без боли|боли нет|болей нет|не болит|не болят)\b', '', notes, flags=re.IGNORECASE)
+    return not re.search(r'\b(?:болит|болят|бол[ьи]\w*|травм\w*|головокруж\w*|онемен\w*|обморок\w*|температур\w*)\b', notes, re.IGNORECASE)
+
+
+def manual_method_check() -> dict:
+    return {'status': 'manual', 'checks': [], 'issues': [], 'source': 'rules'}
+
+
 async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis") -> dict:
+    can_reserve = mode == 'plan' and week.get('training_profile') and reserve_allowed(week)
+    try:
+        result = await model_report(week, mode)
+    except ModelUnavailable:
+        if not can_reserve:
+            raise
+    else:
+        if not (can_reserve and result['status'] == 'needs_input' and result['source'] != 'rules'
+                and 'method_check' not in result):
+            return result
+    result = {'kind': 'plan', 'athlete_id': week['athlete_id'], 'signals': [],
+              'draft_adjustments': [], 'draft_sessions': [], 'questions': [], 'missing_fields': []}
+    try:
+        schedule = available_plan_offsets(week, available_weekdays(week), week['sessions_per_week'])
+        offsets = max(schedule, key=lambda days: (min((b - a for a, b in zip(days, days[1:])), default=0),
+                                                  -days[0], days[-1]))
+        draft = DetailedWeekPlan(summary='Резервный черновик по анкете', needs_review=False,
+                                 signals=[], questions=[], sessions=reserve_sessions(week, offsets))
+        draft._provider_used = 'catalogue'
+        result = validated_report(week, draft, 'plan', deepcopy(result))
+        result.pop('model', None)
+        result['method_check'] = manual_method_check()
+        return result
+    except (ValueError, KeyError) as error:
+        logger.info('Catalogue could not build a complete draft: %s', type(error).__name__)
+        result.update(source='rules', questions=['Проверьте доступный инвентарь, исключения и длительность занятия.'])
+        return handoff(result, 'review_required', 'Не удалось подобрать занятия под условия анкеты.',
+                       'Проверьте условия или соберите занятие вручную.')
+
+
+async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
     result = {"kind": mode, "athlete_id": week["athlete_id"], "source": "rules", "signals": [],
               "draft_adjustments": [], "draft_sessions": [], "questions": [], "missing_fields": []}
     rules = week["coach_rules"]
@@ -684,7 +737,7 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
             "При признаках боли или травмы передай решение тренеру."
         )}
     try:
-        async with asyncio.timeout(180):
+        async with asyncio.timeout(65 if mode == 'plan' and week.get('training_profile') and reserve_allowed(week) else 180):
             revision = None
             for attempt in range(2):
                 draft = await request_draft(week, mode, **({"revision": revision} if revision else {}))

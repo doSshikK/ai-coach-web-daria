@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import csv
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as clock_time, timedelta, timezone
 import hashlib
 import hmac
 import io
@@ -178,7 +178,7 @@ def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: d
                        "Обновите разбор по данным на сегодня." if created_day != today else
                        "Журнал, план или настройки спортсмена изменились после этого разбора. "
                        "Обновите разбор перед утверждением.")
-        elif data["status"] == "draft_ready" and data.get("method_check", {}).get("status") != "passed":
+        elif data["status"] == "draft_ready" and data.get("method_check", {}).get("status") not in ('passed', 'manual'):
             reason, title = "method", "Нужна проверка методики"
             message = "Повторите разбор: этому черновику нужна дополнительная проверка методики перед утверждением."
         elif data.get("kind") == "plan" and data["status"] == "needs_input" and (
@@ -329,6 +329,7 @@ class AthleteIntakeForm(TrainingProfile):
 
 class ProfileForm(AthleteIntakeForm):
     name: FullName
+    create_invitation: bool = False
     sport: Name = "Тренировки"
     fatigue_limit: Rating = 8
     sleep_limit: Rating = 4
@@ -386,6 +387,15 @@ class WorkoutForm(BaseModel):
     def fields(self) -> tuple:
         return (self.day.isoformat(), self.title, self.minutes, self.instructions,
                 self.recovery_title, self.recovery_minutes, self.recovery_instructions)
+
+
+class DraftSessionForm(BaseModel):
+    session_date: date | None = None
+    day: date | None = None
+    title: Title | None = None
+    remove: bool = False
+    prescription_json: Annotated[str, StringConstraints(max_length=18000)] = ''
+    prescription_focus: Annotated[str, StringConstraints(max_length=160)] = ''
 
 
 class WellbeingDetails(BaseModel):
@@ -834,7 +844,7 @@ def activate(request: Request, form: Annotated[ActivationForm, Form()], db: DB):
 
 
 @app.post("/athletes")
-def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
+def add_athlete(request: Request, form: Annotated[ProfileForm, Form()], db: DB, account: Account):
     coach = require(account, "coach")
     profile = form.profile_data()
     with store.write(db):
@@ -849,6 +859,10 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
         ).fetchone()["id"]
         if any(profile.get(key) is not None for key in ('weight_kg', *BODY_CIRCUMFERENCES)):
             store.record_intake_change(db, {'id': athlete_id}, coach['role'])
+        if form.create_invitation:
+            code = issue_invitation(db, athlete_id)
+    if form.create_invitation:
+        return show_invitation(request, db, coach, athlete_id, code)
     return redirect(profile_url(athlete_id), "profile")
 
 
@@ -921,23 +935,30 @@ def exercises_page(request: Request, account: Account):
     return render(request,'exercises.html',account=account)
 
 
+def issue_invitation(db, athlete_id: int) -> str:
+    code = secrets.token_urlsafe(18)
+    db.execute("UPDATE athletes SET invite_hash = %s, invite_expires = %s WHERE id = %s",
+               (digest(code), int(time.time()) + INVITE_AGE, athlete_id))
+    return code
+
+
+def show_invitation(request, db, account, athlete_id, code):
+    athlete = athlete_for(db, account, athlete_id)
+    url = str(request.url.replace(path='/activate', query=''))
+    return render(request, 'invite.html', account=account, athlete=athlete, code=code, url=url)
+
+
 @app.post("/athletes/{athlete_id}/invite")
 def invite(request: Request, athlete_id: int, db: DB, account: Account):
     require(account, "coach")
-    code = secrets.token_urlsafe(18)
     with store.write(db, athlete_id):
         athlete_for(db, account, athlete_id)
         # Activation locks the same row before creating the account.
         db.execute("SELECT id FROM athletes WHERE id = %s FOR UPDATE", (athlete_id,))
         if db.execute("SELECT 1 FROM accounts WHERE athlete_id = %s", (athlete_id,)).fetchone():
             raise HTTPException(409, "Кабинет этого спортсмена уже активирован.")
-        db.execute(
-            "UPDATE athletes SET invite_hash = %s, invite_expires = %s WHERE id = %s",
-            (digest(code), int(time.time()) + INVITE_AGE, athlete_id),
-        )
-        athlete = athlete_for(db, account, athlete_id)
-    activation_url = str(request.url.replace(path="/activate", query=""))
-    return render(request, "invite.html", account=account, athlete=athlete, code=code, url=activation_url)
+        code = issue_invitation(db, athlete_id)
+    return show_invitation(request, db, account, athlete_id, code)
 
 
 @app.post("/athletes/{athlete_id}/invite/revoke")
@@ -1189,6 +1210,53 @@ def printable_athlete_data(
                       workouts=published_plan(db, athlete_id))
     journal, checkins = store.journal_entries(db, athlete_id, store.today())
     return render(request, "print_athlete.html", athlete=athlete, section=section, journal=journal, checkins=checkins)
+
+
+def calendar_line(line: str) -> str:
+    parts = []
+    current = ''
+    for char in line:
+        if len(current.encode('utf-8')) + len(char.encode('utf-8')) > 75:
+            parts.append(current)
+            current = ' '
+        current += char
+    return '\r\n'.join([*parts, current])
+
+
+@app.get('/athletes/{athlete_id}/training.ics')
+def training_reminders(athlete_id: int, db: DB, account: Account):
+    require(account, 'athlete')
+    athlete = athlete_for(db, account, athlete_id)
+    today = store.today()
+    workouts = [] if athlete.get('training_paused') else db.execute(
+        """SELECT w.id, w.date, w.title FROM workouts w
+           WHERE w.athlete_id = %s AND w.date BETWEEN %s AND %s
+             AND w.publication_state IN ('legacy','sent')
+             AND NOT EXISTS (SELECT 1 FROM workout_logs l WHERE l.workout_id = w.id)
+           ORDER BY w.date, w.id""",
+        (athlete_id, today, today + timedelta(days=7)),
+    ).fetchall()
+    tz = store.timezone()
+    now = datetime.now(tz)
+    stamp = now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//AI Coach//Training Reminders//RU', 'CALSCALE:GREGORIAN']
+    for workout in workouts:
+        day = date.fromisoformat(workout['date'])
+        title = workout['title'].replace('\\', '\\\\').replace(';', '\\;').replace(',', '\\,')
+        title = title.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\\n')
+        lines += ['BEGIN:VEVENT', f"UID:workout-{workout['id']}@ai-coach", f'DTSTAMP:{stamp}',
+                  f'DTSTART;VALUE=DATE:{day:%Y%m%d}', f'SUMMARY:{title}']
+        for day_offset, hour in ((-1, 19), (0, 9)):
+            alarm = datetime.combine(day + timedelta(days=day_offset), clock_time(hour), tz)
+            if alarm > now:
+                lines += ['BEGIN:VALARM', 'ACTION:DISPLAY',
+                          f"TRIGGER;VALUE=DATE-TIME:{alarm.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}",
+                          f'DESCRIPTION:{title}', 'END:VALARM']
+        lines.append('END:VEVENT')
+    lines += ['END:VCALENDAR', '']
+    return Response('\r\n'.join(map(calendar_line, lines)), media_type='text/calendar',
+                    headers={'Content-Disposition': 'attachment; filename="ai-coach-training.ics"',
+                             'Cache-Control': 'private, no-store'})
 
 
 @app.get("/athletes/{athlete_id}/plan.csv")
@@ -1583,7 +1651,7 @@ async def run_analysis(
 @app.post("/athletes/{athlete_id}/analyses/{analysis_id}/sessions")
 async def edit_draft_session(
     athlete_id: int, analysis_id: int, db: DB, account: Account,
-    form: Annotated[WorkoutForm, Form()], session_date: Annotated[date, Form()],
+    form: Annotated[DraftSessionForm, Form()],
 ):
     coach = require(account, "coach")
     athlete = athlete_for(db, coach, athlete_id)
@@ -1599,41 +1667,50 @@ async def edit_draft_session(
     week = store.report_week(store.snapshot(db, athlete, today), athlete, original)
     if store.fingerprint(week) != row['snapshot_hash']:
         raise HTTPException(409, "Данные изменились. Обновите черновик.")
-    previous = next((entry for entry in original.get('draft_sessions', []) if entry['date'] == session_date.isoformat()), None)
-    if not previous or not form.prescription_json or not today < form.day <= today + timedelta(days=7):
-        raise HTTPException(422, "Выберите занятие черновика, дату на ближайшие 7 дней и упражнения.")
+    sessions = original.get('draft_sessions', [])
+    previous = next((entry for entry in sessions if entry['date'] == str(form.session_date)), None)
+    if not sessions or (form.session_date and not previous):
+        raise HTTPException(422, 'Выберите занятие актуального черновика.')
     candidate = dict(original)
     if original.get('single_workout'):
         week = single_workout_week(week)
     if original.get('request_notes'):
         week['request_notes'] = original['request_notes']
     try:
-        entries = json.loads(form.prescription_json)
-        program = ProgramContent(title=form.title, focus=form.prescription_focus,
-                                 exercises=entries, reason='Правка тренера.')
-        changed = materialize(program, week)
-        changed['date'] = form.day.isoformat()
-        changed['prescription']['place'] = session_place(week['training_profile'], changed['prescription'],
-                                                          original.get('request_notes', ''))
-        candidate['draft_sessions'] = sorted(
-            [changed if entry is previous else entry for entry in original['draft_sessions']],
-            key=lambda entry: entry['date'],
-        )
+        updated_sessions = [entry for entry in sessions if entry is not previous]
+        changed = None
+        if form.remove:
+            if not previous or not updated_sessions:
+                raise DraftConstraintError('Чтобы убрать последнее занятие, отклоните черновик.')
+        else:
+            if len(updated_sessions) >= week['sessions_per_week']:
+                raise DraftConstraintError('В черновике уже максимальное число занятий на неделю.')
+            if not form.title or not form.day or not today < form.day <= today + timedelta(days=7):
+                raise DraftConstraintError('Укажите название и дату на ближайшие 7 дней.')
+            program = ProgramContent(title=form.title, focus=form.prescription_focus,
+                                     exercises=json.loads(form.prescription_json), reason='Правка тренера.')
+            changed = materialize(program, week)
+            changed['date'] = form.day.isoformat()
+            changed['prescription']['place'] = session_place(week['training_profile'], changed['prescription'],
+                                                              original.get('request_notes', ''))
+            updated_sessions.append(changed)
+        candidate['draft_sessions'] = sorted(updated_sessions, key=lambda entry: entry['date'])
         verify_report_limits(week, candidate)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(422, str(error) if isinstance(error, DraftConstraintError) else
                             "Проверьте упражнения, длительность и даты занятий.") from None
-    try:
-        async with asyncio.timeout(180):
-            review = await coach_agent.review_method(week, candidate)
-    except (TimeoutError, ModelUnavailable, ValueError):
-        raise HTTPException(503, "Проверка правки недоступна. Повторите попытку.") from None
-    if review.verdict != 'passed':
-        raise HTTPException(422, ' '.join(review.issues or review.questions))
-    candidate['method_check'] = {
-        'status': review.verdict, 'checks': review.checks, 'issues': review.issues,
-        'model': review._model_used or model_label(), 'source': review._provider_used,
-    }
+    if original.get('method_check', {}).get('status') != 'manual':
+        try:
+            async with asyncio.timeout(65):
+                review = await coach_agent.review_method(week, candidate)
+        except (TimeoutError, ModelUnavailable, ValueError):
+            raise HTTPException(503, "Проверка правки недоступна. Повторите попытку.") from None
+        if review.verdict != 'passed':
+            raise HTTPException(422, ' '.join(review.issues or review.questions))
+        candidate['method_check'] = {
+            'status': review.verdict, 'checks': review.checks, 'issues': review.issues,
+            'model': review._model_used or model_label(), 'source': review._provider_used,
+        }
     candidate.setdefault('original_sessions', original['draft_sessions'])
     candidate['draft_edits'] = [*original.get('draft_edits', []), {
         'coach_id': coach['id'], 'saved_at': int(time.time()), 'before': previous, 'after': changed,
@@ -1657,6 +1734,7 @@ async def edit_draft_session(
 def review_analysis(
     athlete_id: int, analysis_id: int, db: DB, account: Account,
     review: Annotated[Literal["approved", "declined", "acknowledged"], Form()],
+    confirm_method: Annotated[bool, Form()] = False,
 ):
     require(account, "coach")
     with store.write(db, athlete_id):
@@ -1678,7 +1756,10 @@ def review_analysis(
                 raise HTTPException(409, "Есть более новый разбор. Откройте последний результат перед утверждением.")
             if result["status"] != "draft_ready":
                 raise HTTPException(409, "Сначала проверьте причину передачи и обновите данные.")
-            if result.get("method_check", {}).get("status") != "passed":
+            check = result.get('method_check', {}).get('status')
+            if check == 'manual' and not confirm_method:
+                raise HTTPException(422, 'Подтвердите проверку черновика по вашей методике перед отправкой.')
+            if check not in ('passed', 'manual'):
                 raise HTTPException(409, "Повторите анализ, чтобы проверить черновик по методике перед утверждением.")
             end = store.today()
             current = store.report_week(store.snapshot(db, athlete, end), athlete, result)
@@ -1727,6 +1808,7 @@ def review_analysis(
             "UPDATE analyses SET review = %s, reviewed_at = %s, result = %s WHERE id = %s",
             (review, reviewed_at, Jsonb({**result, 'decision': {
                 'coach_id': account['id'], 'review': review, 'at': reviewed_at,
+                **({'method_confirmed': True} if review == 'approved' and check == 'manual' else {}),
             }}), analysis_id),
         )
     return redirect(profile_url(athlete_id, "analysis"), review)

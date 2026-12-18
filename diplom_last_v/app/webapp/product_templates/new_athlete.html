@@ -5,9 +5,9 @@
 <a class="back-link" href="/">Вернуться в кабинет</a>
 <header class="page-heading"><h1>Добавить спортсмена</h1><p>Введите ФИО, чтобы создать карточку и пригласить спортсмена.</p></header>
 <div class="create-athlete-grid">
-  <section class="panel form-panel"><form class="stack" action="/athletes" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ athlete_name() }}<div class="actions"><button class="button primary" type="submit">Создать карточку</button><a class="button secondary" href="/">Отмена</a></div></form></section>
+  <section class="panel form-panel"><form class="stack" action="/athletes" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="create_invitation" value="true">{{ athlete_name() }}<div class="actions"><button class="button primary" type="submit">Создать карточку</button><a class="button secondary" href="/">Отмена</a></div></form></section>
   <aside class="panel onboarding-guide"><h2>Что будет дальше</h2><ol>
-    <li><strong>Пригласите спортсмена</strong><p>Одноразовый код появится в карточке.</p></li>
+    <li><strong>Пригласите спортсмена</strong><p>Одноразовый код появится сразу после создания карточки.</p></li>
     <li><strong>Заполните анкету</strong><p>Спортсмен укажет цель, опыт, условия и ограничения в своём кабинете. Вы тоже можете заполнить эти данные.</p></li>
     <li><strong>Составьте первый план</strong><p>ИИ подготовит черновик по анкете. Проверьте и утвердите его, чтобы занятия появились у спортсмена.</p></li>
   </ol></aside>

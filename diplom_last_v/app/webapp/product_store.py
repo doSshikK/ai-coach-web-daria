@@ -304,6 +304,12 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
             (athlete["id"], end.isoformat(), (end + timedelta(days=7)).isoformat()),
         )
     ]
+    previous_plan = db.execute(
+        """SELECT date, title, minutes, instructions, prescription FROM workouts
+           WHERE athlete_id = %s AND publication_state IN ('legacy','sent') AND date BETWEEN %s AND %s
+           ORDER BY date DESC, id DESC LIMIT 8""",
+        (athlete['id'], (end - timedelta(days=27)).isoformat(), end.isoformat()),
+    ).fetchall()
     recovery = next((session for session in plan if session["recovery_title"]), None)
     rest = athlete.get("min_rest_days", 0)
     adjacent = db.execute(
@@ -329,6 +335,7 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
         "training_log": journal,
         "wellbeing_log": checkins,
         "current_plan": plan,
+        **({'previous_plan': previous_plan} if previous_plan else {}),
         "adjacent_sessions": adjacent,
         "coach_rules": {
             "review_fatigue_at": athlete["fatigue_limit"],

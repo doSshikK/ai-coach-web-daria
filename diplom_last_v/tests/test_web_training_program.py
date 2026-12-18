@@ -81,6 +81,63 @@ def test_actual_exercise_results_are_owned_and_reach_progress_and_generator(sign
     assert coach.post(path+'/journal',data=dict(day=str(today),workout_id=2,status='Выполнено',rpe=4,exercise_results=result)).status_code==403
 
 
+def test_filled_intake_can_publish_a_catalogue_draft_when_the_model_fails(signed_in, monkeypatch):
+    coach, athlete, _, today = signed_in
+    new_athlete = coach.post('/athletes', data={'name': 'Петров Артём', 'create_invitation': 'true'})
+    assert new_athlete.status_code == 200
+    path = re.search(r'href="(/athletes/\d+)"', new_athlete.text).group(1)
+    code = re.search(r'id="invite-code" readonly value="([^"]+)"', new_athlete.text).group(1)
+    athlete.post('/logout', data={'confirm': 'yes'})
+    credentials = {'name': 'Смирнов Артём', 'code': code, 'login': 'new-athlete', 'password': 'test-athlete-passphrase'}
+    assert athlete.post('/activate', data=credentials).url.path == path
+    assert coach.post('/activate', data=credentials).status_code == 400
+    intake = {'primary_goal': 'other', 'primary_goal_text': 'Набор сухой мышечной массы и подтягивания',
+              'level': 'intermediate', 'places': ['gym', 'home'], 'limitations': 'нет',
+              'equipment_description': 'Дома — резинка. В зале — стандартные тренажеры.',
+              'excluded_exercises': 'Румынская тяга с гантелями'}
+    assert athlete.post(path + '/intake', data=intake).status_code == 200
+    updated = coach.post(path + '/profile', data={**intake, 'name': 'Петров Артём', 'session_minutes': 35, 'min_rest_days': 1})
+    assert updated.status_code == 200
+    assert 'Петров Артём' in athlete.get(path).text
+    previous = coach.post(path + '/workouts', data={'title': 'Прежняя программа', 'day': str(today), 'minutes': 25})
+    assert previous.status_code == 200
+    with store.connection() as db:
+        week = store.snapshot(db, db.execute('SELECT * FROM athletes WHERE id=2').fetchone(), today)
+    assert agent.model_context(week)['previous_plan'][0]['title'] == 'Прежняя программа'
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=agent.StructuredResponseError('Сбой формата')))
+    response = coach.post(path + '/analysis', data={'mode': 'single'})
+    single = response.context['analyses'][0]['payload']
+    assert single['single_workout'] and len(single['draft_sessions']) == 1
+    response = coach.post(path + '/analysis', data={'mode': 'plan'})
+    analysis = response.context['analyses'][0]
+    draft = analysis['payload']
+    assert draft['source'] == 'catalogue' and draft['method_check']['status'] == 'manual'
+    assert 'Резервный черновик по анкете и каталогу' in response.text
+    assert len(draft['draft_sessions']) == 3
+    for session in draft['draft_sessions']:
+        assert session['minutes'] <= 35
+        assert 'db_rdl' not in {e['exercise_id'] for e in session['prescription']['exercises']}
+    original = draft['draft_sessions'][0]
+    assert original['title'] not in athlete.get(path + '?tab=plan').text
+    assert original['title'] not in athlete.get(path + '/training.ics').text
+    draft_url = f"{path}/analyses/{analysis['id']}"
+    assert coach.post(draft_url + '/sessions', data={'session_date': original['date'], 'remove': 'true'}).status_code == 200
+    exercises_json = json.dumps([{k: e[k] for k in ExerciseSet.model_fields} for e in original['prescription']['exercises']])
+    changed = coach.post(draft_url + '/sessions', data={'title': 'Тренировка после правки', 'day': original['date'],
+                         'prescription_focus': original['prescription']['focus'], 'prescription_json': exercises_json})
+    assert changed.status_code == 200 and 'Тренировка после правки' in changed.text
+    assert coach.post(draft_url + '/review', data={'review': 'approved'}).status_code == 422
+    assert coach.post(draft_url + '/review', data={'review': 'approved', 'confirm_method': 'true'}).status_code == 200
+    assert 'Тренировка после правки' in athlete.get(path + '?tab=plan').text
+    calendar = athlete.get(path + '/training.ics')
+    assert calendar.status_code == 200 and 'BEGIN:VALARM' in calendar.text
+    assert 'SUMMARY:Тренировка после правки' in calendar.text
+    assert all(len(line.encode()) <= 75 for line in calendar.text.splitlines())
+    assert athlete.get('/athletes/1/training.ics').status_code == 404
+    assert coach.post(path + '/pause', data={'paused': 'true'}).status_code == 200
+    assert 'BEGIN:VEVENT' not in athlete.get(path + '/training.ics').text
+
+
 def test_measurement_progress_uses_saved_days_without_duplicating_changes_to_other_fields(signed_in):
     coach, athlete, path, today = signed_in
     form = {'goal': 'Улучшить общую подготовку', 'level': 'beginner', 'place': 'home',
