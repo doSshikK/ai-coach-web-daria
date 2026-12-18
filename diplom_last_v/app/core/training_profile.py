@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
@@ -10,6 +10,15 @@ from app.core.exercise_catalog import (
 
 PRIMARY_GOAL_LENGTH = 800
 Place = Literal['gym', 'home', 'outdoors', 'pool', 'other']
+BODY_CIRCUMFERENCES = {
+    'chest_cm': 'Грудь',
+    'waist_cm': 'Талия',
+    'hips_cm': 'Бёдра',
+    'upper_arm_cm': 'Плечо (верхняя часть руки)',
+    'thigh_cm': 'Бедро (одна нога)',
+    'calf_cm': 'Голень',
+}
+Circumference = Annotated[float, Field(ge=0.1, le=400, allow_inf_nan=False)]
 
 
 def profile_goal_fields(athlete):
@@ -44,6 +53,13 @@ class TrainingProfile(BaseModel):
     age: int | None = Field(default=None, ge=1, le=120)
     height_cm: int | None = Field(default=None, ge=40, le=260)
     weight_kg: float | None = Field(default=None, ge=4, le=700, allow_inf_nan=False)
+    sex: Literal['', 'female', 'male'] = ''
+    chest_cm: Circumference | None = None
+    waist_cm: Circumference | None = None
+    hips_cm: Circumference | None = None
+    upper_arm_cm: Circumference | None = None
+    thigh_cm: Circumference | None = None
+    calf_cm: Circumference | None = None
     equipment: list[str] = Field(default_factory=list, max_length=20)
     equipment_description: str = Field(default='', max_length=800)
     limitations: str = Field(default='', max_length=800)
@@ -61,14 +77,14 @@ class TrainingProfile(BaseModel):
     pool_length_m: Literal[25,50] = 25
 
     @field_validator('age','height_cm','weight_kg','swim_pace_seconds_100m','swim_continuous_m','pace_distance_m',
-                     'pace_seconds','continuous_distance_m','distance_step_m',mode='before')
+                     'pace_seconds','continuous_distance_m','distance_step_m', *BODY_CIRCUMFERENCES,mode='before')
     @classmethod
     def empty_number(cls,value):
         return None if value=='' else value
 
-    @field_validator('weight_kg', mode='before')
+    @field_validator('weight_kg', *BODY_CIRCUMFERENCES, mode='before')
     @classmethod
-    def decimal_weight(cls, value):
+    def decimal_measurement(cls, value):
         return value.replace(',', '.') if isinstance(value, str) else value
 
     @field_validator('pool_length_m',mode='before')

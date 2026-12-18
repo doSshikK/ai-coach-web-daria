@@ -157,6 +157,8 @@ main.frame { padding-block: 34px 56px; }
 .button.secondary:hover { background: #e9efff; }
 .button.compact { min-height: 35px; padding: 5px 10px; }
 .button.text-danger { padding-left: 0; color: #9b4231; background: transparent; }
+.button.danger { color: #fff; background: #a52e34; }
+.button.danger:hover { background: #8e252b; }
 .button[disabled] { opacity: .64; cursor: wait; }
 .back-link, .text-link { color: var(--primary-hover); font-size: .85rem; font-weight: 690; text-underline-offset: 3px; }
 .back-link { display: inline-block; margin-bottom: 16px; }

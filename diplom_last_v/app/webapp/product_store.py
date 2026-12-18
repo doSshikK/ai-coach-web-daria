@@ -180,6 +180,26 @@ def write(db: psycopg.Connection, athlete_id: int | None = None):
         yield
 
 
+def remove_athlete(db: psycopg.Connection, athlete_id: int, coach_id: int) -> bool:
+    with write(db, athlete_id):
+        # The row lock also serializes deletion with activation by invitation code.
+        athlete = db.execute(
+            "SELECT id FROM athletes WHERE id = %s AND coach_account_id = %s FOR UPDATE",
+            (athlete_id, coach_id),
+        ).fetchone()
+        if athlete is None:
+            return False
+
+        db.execute("DELETE FROM workout_logs WHERE athlete_id = %s", (athlete_id,))
+        db.execute("DELETE FROM workouts WHERE athlete_id = %s", (athlete_id,))
+        db.execute("DELETE FROM checkins WHERE athlete_id = %s", (athlete_id,))
+        db.execute("DELETE FROM analyses WHERE athlete_id = %s", (athlete_id,))
+        # Sessions and any subscription row are removed by their account foreign keys.
+        db.execute("DELETE FROM accounts WHERE athlete_id = %s", (athlete_id,))
+        db.execute("DELETE FROM athletes WHERE id = %s", (athlete_id,))
+        return True
+
+
 def timezone() -> ZoneInfo:
     return ZoneInfo(os.environ.get("AI_COACH_TIMEZONE", "Asia/Yekaterinburg"))
 

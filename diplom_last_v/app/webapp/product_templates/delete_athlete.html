@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% block title %}Удаление спортсмена · AI Coach{% endblock %}
+{% block content %}
+<section class="panel form-panel narrow" aria-labelledby="delete-heading">
+  <h1 id="delete-heading">Удалить спортсмена?</h1>
+  <p><strong>{{ athlete.name }}</strong></p>
+  <p>Будут удалены карточка, кабинет спортсмена, тренировки, журнал, записи о самочувствии и результаты ИИ. Приглашение перестанет действовать.</p>
+  <p>Отменить удаление нельзя.</p>
+  <div class="actions">
+    <a class="button secondary" href="/athletes/{{ athlete.id }}">Отмена</a>
+    <form method="post" action="/athletes/{{ athlete.id }}/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="confirm" value="yes">
+      <button class="button danger" type="submit">Удалить навсегда</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

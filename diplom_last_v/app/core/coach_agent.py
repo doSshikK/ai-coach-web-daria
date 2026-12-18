@@ -16,7 +16,7 @@ from app.core.llm_settings import settings, model_label
 from app.core.groq_api import complete as groq_complete
 from app.core.groq_api import StructuredResponseError
 from app.core.exercise_catalog import GOALS, eligible, available_equipment, selected_places, exercise_exclusions
-from app.core.training_profile import TrainingProfile
+from app.core.training_profile import BODY_CIRCUMFERENCES, TrainingProfile
 from app.core.training_program import DetailedSession, DetailedAdjustment, materialize, fit_program, verify_goal_coverage, validate_saved_prescription
 
 MODEL = model_label()
@@ -170,7 +170,9 @@ class MethodReview(StrictModel):
 def model_context(week: dict) -> dict:
     context = {key: value for key, value in week.items() if key not in ("athlete_id", "coach_rules")}
     if week.get('training_profile'):
-        profile=TrainingProfile.model_validate(week['training_profile']).model_dump()
+        profile = TrainingProfile.model_validate(week['training_profile']).model_dump(
+            exclude={'sex', *BODY_CIRCUMFERENCES},
+        )
         profile['equipment']=sorted(available_equipment(profile))
         profile['places'] = selected_places(profile)
         profile['excluded_exercises'] = exercise_exclusions(profile)

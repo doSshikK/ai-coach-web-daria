@@ -30,7 +30,7 @@ from app.core.exercise_catalog import (
     ACTIVITIES, BY_ID, CATALOG, EQUIPMENT, EXCLUSION_TEXT_LENGTH, GOALS, LEVELS, PLACES,
     exercise_exclusions, selected_places,
 )
-from app.core.training_profile import PRIMARY_GOAL_LENGTH, TrainingProfile, profile_goal_fields
+from app.core.training_profile import BODY_CIRCUMFERENCES, PRIMARY_GOAL_LENGTH, TrainingProfile, profile_goal_fields
 from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
 from app.webapp import product_store as store
 from app.webapp.product_config import load_settings
@@ -52,6 +52,7 @@ NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",
     "profile": "Карточка сохранена.",
+    "athlete_deleted": "Спортсмен и данные его кабинета удалены.",
     "intake": "Анкета сохранена. Тренер может использовать её для подготовки плана.",
     "account_profile": "Профиль сохранён.",
     "coach_method": "Основная методика сохранена. Она будет учитываться для всех ваших спортсменов.",
@@ -110,6 +111,7 @@ templates.env.globals.update(profile_goal_fields=profile_goal_fields,primary_goa
                             training_levels=LEVELS,training_places=PLACES,selected_places=selected_places,
                             training_equipment=EQUIPMENT, exercise_exclusions=exercise_exclusions,
                             exclusion_text_length=EXCLUSION_TEXT_LENGTH,
+                            body_circumferences=BODY_CIRCUMFERENCES,
                             exercise_catalog=CATALOG,exercise_by_id=BY_ID)
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
@@ -263,7 +265,8 @@ class AthleteIntakeForm(TrainingProfile):
 
     def profile_data(self, existing=None):
         if not (self.primary_goal or self.level or self.place or self.places or self.limitations
-                or self.age or self.height_cm or self.weight_kg):
+                or self.age or self.height_cm or self.weight_kg or self.sex
+                or any(getattr(self, field) for field in BODY_CIRCUMFERENCES)):
             return {}
         profile = {key: getattr(self, key) for key in TrainingProfile.model_fields}
         previous = existing.get('training_profile', {}) if existing else {}
@@ -474,6 +477,10 @@ def sign_in(request: Request, db: psycopg.Connection, account_id: int, notice: s
     now = int(time.time())
     previous = request.cookies.get(COOKIE, "")
     with store.write(db):
+        # A concurrent athlete deletion must finish before an otherwise valid login can start a session.
+        account = db.execute("SELECT id FROM accounts WHERE id = %s FOR KEY SHARE", (account_id,)).fetchone()
+        if account is None:
+            raise HTTPException(401)
         db.execute("DELETE FROM access_sessions WHERE expires <= %s OR token_hash = %s", (now, digest(previous)))
         db.execute(
             "INSERT INTO access_sessions VALUES (%s, %s, %s)", (digest(token), account_id, now + SESSION_AGE),
@@ -538,7 +545,8 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "additional_goals_text": "Другие задачи",
               "equipment_description":"Доступный инвентарь", "activity_description":"Направление занятий",
               "excluded_exercises": "Исключить из программы",
-              "age": "Возраст", "height_cm": "Рост", "weight_kg": "Вес",
+              "age": "Возраст", "height_cm": "Рост", "weight_kg": "Вес", "sex": "Пол",
+              **{key: f"Обхват · {label.lower()}" for key, label in BODY_CIRCUMFERENCES.items()},
               "place_description":"Место занятий", "pace_distance_m":"Известная дистанция",
               "pace_seconds":"Время прохождения дистанции", "continuous_distance_m":"Дистанция без остановки",
               "distance_step_m":"Шаг дистанции", "swim_pace_seconds_100m": "Темп на 100 м", "swim_continuous_m": "Непрерывная дистанция"}
@@ -810,6 +818,25 @@ def add_athlete(form: Annotated[ProfileForm, Form()], db: DB, account: Account):
 def new_athlete(request: Request, account: Account):
     require(account, "coach")
     return render(request, "new_athlete.html", account=account)
+
+
+@app.get("/athletes/{athlete_id}/delete")
+def delete_athlete_confirmation(request: Request, athlete_id: int, db: DB, account: Account):
+    require(account, "coach")
+    athlete = athlete_for(db, account, athlete_id)
+    return render(request, "delete_athlete.html", account=account, athlete=athlete)
+
+
+@app.post("/athletes/{athlete_id}/delete")
+def delete_athlete(
+    request: Request, athlete_id: int, db: DB, account: Account, confirm: Annotated[str, Form()] = "",
+):
+    coach = require(account, "coach")
+    if confirm != "yes":
+        return delete_athlete_confirmation(request, athlete_id, db, coach)
+    if not store.remove_athlete(db, athlete_id, coach["id"]):
+        raise HTTPException(404, "Карточка спортсмена не найдена.")
+    return redirect("/?view=team", "athlete_deleted")
 
 
 @app.post("/athletes/{athlete_id}/profile")

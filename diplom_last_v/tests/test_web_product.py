@@ -414,3 +414,76 @@ def test_empty_dashboard_has_a_clear_first_step(tmp_path):
         assert 'Добавить первого спортсмена' in page.text and 'href="/athletes/new"' in page.text
         assert 'id="add-athlete"' not in page.text
         assert 'Нет участников' not in page.text
+
+
+def test_coach_can_permanently_delete_owned_athlete_and_history(signed_in):
+    coach, athlete, profile, today = signed_in
+    athlete_id = int(profile.rsplit('/', 1)[1])
+    target = profile + '/delete'
+    keep = coach.post('/athletes', data={'name': 'Другой Спортсмен'}).url.path
+
+    assert target in coach.get(profile).text
+    assert target not in athlete.get(profile).text
+    assert athlete.get(target).status_code == 403
+    assert athlete.post(target, data={'confirm': 'yes'}).status_code == 403
+    with BrowserClient(product.app, base_url="http://localhost") as other_coach:
+        other_coach.post('/register', data={
+            'name': 'Другой Тренер', 'login': 'other-coach', 'password': 'other-coach-passphrase',
+        })
+        assert other_coach.get(target).status_code == 404
+        assert other_coach.post(target, data={'confirm': 'yes'}).status_code == 404
+
+    with store.connection() as db:
+        account_id = db.execute(
+            "SELECT id FROM accounts WHERE athlete_id = %s", (athlete_id,),
+        ).fetchone()['id']
+        db.execute(
+            """INSERT INTO analyses (athlete_id, snapshot_hash, result, created_at)
+               VALUES (%s, 'test', '{}', 0)""", (athlete_id,),
+        )
+        db.execute(
+            """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status)
+               SELECT athlete_id, id, date, title, 'Выполнено' FROM workouts WHERE athlete_id = %s""",
+            (athlete_id,),
+        )
+
+    confirmation = coach.get(target)
+    assert 'Тестовый спортсмен' in confirmation.text
+    assert 'Удалить навсегда' in confirmation.text
+    assert coach.post(target).status_code == 200
+    assert TestClient.post(coach, target, data={'confirm': 'yes'}).status_code == 403
+    assert coach.get(profile).status_code == 200
+
+    deleted = coach.post(target, data={'confirm': 'yes'})
+    assert deleted.url.params['view'] == 'team'
+    assert 'Спортсмен и данные его кабинета удалены.' in deleted.text
+    assert coach.get(profile).status_code == 404
+    assert coach.post(target, data={'confirm': 'yes'}).status_code == 404
+    assert coach.get(keep).status_code == 200
+    assert athlete.get(profile, follow_redirects=False).headers['location'] == '/login'
+    assert 'Проверьте логин' in athlete.post('/login', data={
+        'login': 'athlete-test', 'password': 'test-athlete-passphrase',
+    }).text
+
+    with store.connection() as db:
+        assert db.execute('SELECT id FROM athletes WHERE id = %s', (athlete_id,)).fetchone() is None
+        for table in ('accounts', 'analyses', 'checkins', 'workouts', 'workout_logs'):
+            assert db.execute(f'SELECT 1 FROM {table} WHERE athlete_id = %s', (athlete_id,)).fetchone() is None
+        assert db.execute('SELECT 1 FROM access_sessions WHERE account_id = %s', (account_id,)).fetchone() is None
+
+
+def test_deleted_athletes_invitation_cannot_activate_an_account(signed_in):
+    coach, _, _, _ = signed_in
+    profile = coach.post('/athletes', data={'name': 'Приглашённый Спортсмен'}).url.path
+    invitation = coach.post(f'{profile}/invite')
+    code = re.search(r'id="invite-code" readonly value="([^"]+)"', invitation.text).group(1)
+
+    assert coach.post(f'{profile}/delete', data={'confirm': 'yes'}).status_code == 200
+
+    with BrowserClient(product.app, base_url="http://localhost") as invited:
+        response = invited.post('/activate', data={
+            'name': 'Приглашённый Спортсмен', 'code': code, 'login': 'removed-athlete',
+            'password': 'removed-athlete-passphrase',
+        })
+        assert response.status_code == 400
+        assert 'Код недействителен' in response.text

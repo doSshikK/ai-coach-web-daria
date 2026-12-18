@@ -334,3 +334,34 @@ def test_athlete_intake_unlocks_first_plan_without_journal(signed_in, monkeypatc
         assert athlete.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 403
         assert coach.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 200
         assert 'Первая неделя' in athlete.get(path + '?tab=plan').text
+
+
+def test_body_measurements_are_shared_with_coach_and_omitted_from_model_context(signed_in):
+    coach, athlete, path, today = signed_in
+    fields = dict(activity='auto', primary_goal='other', primary_goal_text='Укрепить мышцы корпуса',
+                  places=['', 'home'], level='beginner', limitations='Нет жалоб.',
+                  sex='female', age=25, chest_cm=88, waist_cm='72,5', hips_cm=97, upper_arm_cm=28,
+                  thigh_cm=53, calf_cm=35)
+    assert athlete.post(path + '/intake', data={**fields, 'waist_cm': '-5'}).status_code == 422
+    response = athlete.post(path + '/intake', data=fields)
+    assert response.status_code == 200
+    for page in (response, coach.get(path)):
+        assert 'value="female" selected' in page.text
+        assert 'name="waist_cm"' in page.text and 'value="72.5"' in page.text
+
+    athlete_id = int(path.rsplit('/', 1)[1])
+    with store.connection() as db:
+        row = db.execute('SELECT * FROM athletes WHERE id = %s', (athlete_id,)).fetchone()
+        profile = row['training_profile']
+    assert profile['waist_cm'] == 72.5 and profile['calf_cm'] == 35
+    context = agent.model_context({'training_profile': profile, 'analysis_date': today.isoformat()})
+    assert context['training_profile']['age'] == 25
+    assert not {'sex', 'waist_cm', 'calf_cm'} & context['training_profile'].keys()
+
+    saved = coach.post(path + '/profile', data={
+        **fields, 'name': 'Тестовый спортсмен', 'sex': '', 'waist_cm': '', 'upper_arm_cm': 29,
+    })
+    assert saved.status_code == 200
+    intake = athlete.get(path + '?tab=intake').text
+    assert 'value="female" selected' not in intake and 'value="72.5"' not in intake
+    assert re.search(r'name="upper_arm_cm"[^>]+value="29\.0"', intake)
