@@ -27,7 +27,7 @@ from app.core.weekly import ModelUnavailable
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError
 from app.core.llm_settings import model_label
 from app.core.exercise_catalog import GOALS, LEVELS, PLACES, ACTIVITIES, EQUIPMENT, MOVEMENTS, CATALOG, BY_ID
-from app.core.training_profile import TrainingProfile
+from app.core.training_profile import PRIMARY_GOAL_LENGTH, TrainingProfile, profile_goal_fields
 from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
 from app.webapp import product_store as store
 from app.webapp.product_config import load_settings
@@ -101,7 +101,8 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(WEB_SETTINGS.allowe
 app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="product")
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
-templates.env.globals.update(training_goals=GOALS,training_levels=LEVELS,training_places=PLACES,
+templates.env.globals.update(profile_goal_fields=profile_goal_fields,primary_goal_length=PRIMARY_GOAL_LENGTH,
+                            training_levels=LEVELS,training_places=PLACES,
                             training_activities=ACTIVITIES,training_equipment=EQUIPMENT,training_movements=MOVEMENTS,
                             exercise_catalog=CATALOG,exercise_by_id=BY_ID)
 templates.env.globals["asset_versions"] = {
@@ -259,8 +260,23 @@ class ProfileForm(TrainingProfile):
     ai_session_limit: Minutes | None = None
     min_rest_days: int = Field(default=0, ge=0, le=6)
 
-    def profile_data(self):
-        return {key:getattr(self,key) for key in TrainingProfile.model_fields} if self.primary_goal or self.level or self.place or self.limitations else {}
+    def profile_data(self, existing=None):
+        if not (self.primary_goal or self.level or self.place or self.limitations):
+            return {}
+        profile = {key: getattr(self, key) for key in TrainingProfile.model_fields}
+        previous = existing.get('training_profile', {}) if existing else {}
+        if (previous.get('primary_goal') in GOALS
+                and (previous['primary_goal'] != 'other' or previous.get('primary_goal_text'))
+                and self.primary_goal == 'other'
+                and self.primary_goal_text.splitlines() == profile_goal_fields(existing)[0].splitlines()):
+            # Keep the older exercise coverage checks when the coach leaves the goals intact.
+            profile.update(
+                primary_goal=previous['primary_goal'],
+                primary_goal_text=previous.get('primary_goal_text', ''),
+                secondary_goals=previous.get('secondary_goals', []),
+                additional_goals_text=previous.get('additional_goals_text', ''),
+            )
+        return profile
 
     def sport_label(self):
         return (self.activity_description if self.activity=='other' else ACTIVITIES[self.activity]) if self.profile_data() else self.sport
@@ -272,15 +288,16 @@ class ProfileForm(TrainingProfile):
 
     @model_validator(mode="after")
     def compatible_limits(self):
-        self.goal_outcome=self.goal
+        self.goal_outcome = self.goal_outcome or self.goal
         if self.primary_goal=='other' and not self.primary_goal_text:
             raise ValueError('Опишите свою основную цель.')
         if self.activity=='other' and not self.activity_description:
             raise ValueError('Укажите направление занятий своими словами.')
         if self.place=='other' and not self.place_description:
             raise ValueError('Опишите место занятий.')
-        if not self.goal:
-            self.goal=self.primary_goal_text if self.primary_goal=='other' else GOALS.get(self.primary_goal,'')
+        self.goal = self.goal_outcome or (
+            self.primary_goal_text if self.primary_goal == 'other' else GOALS.get(self.primary_goal, '')
+        )
         if not self.goal:
             raise ValueError('Укажите цель спортсмена.')
         if self.ai_session_limit and self.ai_session_limit > self.session_minutes:
@@ -483,7 +500,8 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "secondary_goals": "Дополнительные цели", "level": "Уровень подготовки",
               "place": "Место занятий", "equipment": "Оборудование", "limitations": "Ограничения",
               "baseline": "Исходные возможности", "preferences": "Предпочтения",
-              "primary_goal_text":"Своя цель", "additional_goals_text":"Другие задачи",
+              "primary_goal_text": "Основная цель", "goal_outcome": "Какой результат и к какому сроку",
+              "additional_goals_text": "Другие задачи",
               "equipment_description":"Доступный инвентарь", "activity_description":"Направление занятий",
               "place_description":"Место занятий", "pace_distance_m":"Известная дистанция",
               "pace_seconds":"Время прохождения дистанции", "continuous_distance_m":"Дистанция без остановки",
@@ -768,7 +786,7 @@ def update_profile(athlete_id: int, form: Annotated[ProfileForm, Form()], db: DB
                ai_session_limit = %s, min_rest_days = %s, training_profile = %s WHERE id = %s""",
             (form.name, form.sport_label(), form.goal, form.fatigue_limit, form.sleep_limit,
              form.training_context, form.coach_method, form.sessions_per_week, form.session_minutes,
-             form.ai_session_limit, form.min_rest_days, Jsonb(form.profile_data() or existing.get('training_profile',{})), athlete_id),
+             form.ai_session_limit, form.min_rest_days, Jsonb(form.profile_data(existing) or existing.get('training_profile',{})), athlete_id),
         )
         db.execute("UPDATE accounts SET name = %s WHERE athlete_id = %s", (form.name, athlete_id))
     return redirect(profile_url(athlete_id), "profile")

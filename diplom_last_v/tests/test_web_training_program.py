@@ -176,3 +176,37 @@ def test_form_merges_old_duration_limit_and_rounds_previously_saved_phase_minute
     assert 'около 5.8' not in page.text and 'около 13.6' not in page.text
     overview=coach.get(path)
     assert 'name="session_minutes" min="1" max="600" required value="20"' in overview.text
+
+
+def test_two_goal_fields_round_trip_and_keep_old_goal_checks_until_edited(signed_in):
+    coach, _, path, today = signed_in
+    complete_profile(coach, path)
+    page = coach.get(path)
+    main = 'Развить ягодичные мышцы\nУкрепить мышцы спины\nУлучшить гибкость'
+    assert main in page.text
+    assert 'Ягодицы, спина и гибкость' in page.text
+    assert 'name="secondary_goals"' not in page.text
+    assert 'name="additional_goals_text"' not in page.text
+    assert 'Какой результат и к какому сроку<textarea' in page.text
+
+    fields = dict(name='Тестовый спортсмен', sport='Фитнес', primary_goal='other',
+                  primary_goal_text=main.replace('\n', '\r\n'), goal_outcome='Через 3 месяца сделать 5 подтягиваний.',
+                  level='beginner', place='home', limitations='Нет со слов спортсмена.')
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    with store.connection() as db:
+        person = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        assert person['training_profile']['primary_goal'] == 'glutes'
+        assert person['training_profile']['secondary_goals'] == ['back', 'flexibility']
+        assert person['training_profile']['goal_outcome'] == fields['goal_outcome']
+
+    fields.update(primary_goal_text='Освоить подтягивания', goal_outcome='')
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    with store.connection() as db:
+        person = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        week = store.snapshot(db, person, today)
+        assert week['goal'] == fields['primary_goal_text']
+        assert week['training_profile']['primary_goal_text'] == fields['primary_goal_text']
+        assert week['training_profile']['goal_outcome'] == ''
+        assert week['training_profile']['secondary_goals'] == []
+    assert 'placeholder="Например: через 3 месяца сделать 5 подтягиваний без помощи"></textarea>' in coach.get(path).text
+    assert coach.post(path + '/profile', data={**fields, 'primary_goal_text': ' ', 'goal_outcome': 'Через месяц'}).status_code == 422

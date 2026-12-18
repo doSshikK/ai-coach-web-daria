@@ -295,24 +295,11 @@ for(const form of document.querySelectorAll('form[data-journal]')){
     target.value=JSON.stringify(result);
   });
 }
-for(const primary of document.querySelectorAll('select[name=primary_goal]')){
-  const boxes=[...primary.form.querySelectorAll('input[name=secondary_goals]')];
-  function update(){
-    for(const box of boxes)if(box.value===primary.value)box.checked=false;
-    const count=boxes.filter(box=>box.checked).length;
-    for(const box of boxes)box.disabled=box.value===primary.value||(!box.checked&&count>=3);
-    const status=primary.form.querySelector('[data-goal-count]');
-    if(status)status.textContent=`Выбрано ${count} из 3. Основная цель учитывается отдельно.`;
-  }
-  primary.addEventListener('change',update);
-  for(const box of boxes)box.addEventListener('change',update);
-  update();
-}
 const catalogueSearch=document.querySelector('[data-catalog-search]');
 catalogueSearch?.addEventListener('input',()=>{const query=catalogueSearch.value.toLocaleLowerCase().trim();for(const entry of document.querySelectorAll('[data-catalog-entry]'))entry.hidden=!entry.textContent.toLocaleLowerCase().includes(query);});
 
-// The same optional text pattern is used for goals, activities and places.
-for (const select of document.querySelectorAll('select[name=primary_goal], select[name=activity], select[name=place]')) {
+// The same optional text pattern is used for activities and places.
+for (const select of document.querySelectorAll('select[name=activity], select[name=place]')) {
   const field=select.form.querySelector(`[data-custom-field="${select.name}"]`);
   if (!field) continue;
   const update=()=>{

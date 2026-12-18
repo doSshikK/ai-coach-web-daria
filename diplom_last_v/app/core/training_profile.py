@@ -5,12 +5,31 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator, field_valida
 from app.core.exercise_catalog import GOALS, EQUIPMENT, MOVEMENTS, equipment_from_text, available_equipment
 
 
+PRIMARY_GOAL_LENGTH = 800
+
+
+def profile_goal_fields(athlete):
+    """Display goals from older cards in the same two fields as new cards."""
+    if not athlete:
+        return '', ''
+    profile = athlete.get('training_profile') or {}
+    category = profile.get('primary_goal')
+    primary = profile.get('primary_goal_text') or (
+        GOALS[category] if category in GOALS and category != 'other' else athlete['goal']
+    )
+    goals = [primary, *(GOALS[key] for key in profile.get('secondary_goals', []) if key in GOALS)]
+    goals.append(profile.get('additional_goals_text', ''))
+    legacy_outcome = athlete['goal'] if athlete['goal'] != primary else ''
+    outcome = profile.get('goal_outcome', legacy_outcome)
+    return '\n'.join(filter(None, dict.fromkeys(goals))), outcome
+
+
 class TrainingProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     activity: Literal['fitness','running','swimming','cycling','other'] = 'fitness'
     activity_description: str = Field(default='', max_length=160)
     primary_goal: str = Field(default='', max_length=40)
-    primary_goal_text: str = Field(default='', max_length=220)
+    primary_goal_text: str = Field(default='', max_length=PRIMARY_GOAL_LENGTH)
     goal_outcome: str = Field(default='', max_length=220)
     secondary_goals: list[str] = Field(default_factory=list, max_length=3)
     additional_goals_text: str = Field(default='', max_length=400)
@@ -68,7 +87,7 @@ class TrainingProfile(BaseModel):
         return self
 
     def questions(self):
-        fields = {'primary_goal':'Выберите основную цель и при необходимости дополнительные цели.',
+        fields = {'primary_goal':'Укажите основную цель спортсмена.',
                   'level':'Укажите уровень подготовки.', 'place':'Укажите место и доступное оборудование.',
                   'limitations':'Укажите ограничения; если их нет, напишите об этом явно.'}
         missing = {key:question for key,question in fields.items() if not getattr(self,key)}
