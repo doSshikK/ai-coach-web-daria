@@ -420,7 +420,7 @@
     {% set data = item.payload %}
     <article class="panel analysis-card form-panel" id="analysis-{{ item.id }}">
       <div class="analysis-card-top">
-        <span class="status {{ 'review_required' if item.blocked_reason else data.status }}">{{ {'approved': 'Утверждено', 'declined': 'Отклонено', 'acknowledged': 'Просмотрено'}[item.review] if item.review != 'pending' else item.blocked_title if item.blocked_reason else {'draft_ready': 'Черновик готов', 'review_required': 'Проверка тренером', 'needs_input': 'Нужны данные'}[data.status] }}</span>
+        <span class="status {{ 'review_required' if item.blocked_reason or (data.health_review and item.review == 'pending') else data.status }}">{{ {'approved': 'Утверждено', 'declined': 'Отклонено', 'acknowledged': 'Просмотрено'}[item.review] if item.review != 'pending' else item.blocked_title if item.blocked_reason else 'Проверка тренером' if data.health_review else {'draft_ready': 'Черновик готов', 'review_required': 'Проверка тренером', 'needs_input': 'Нужны данные'}[data.status] }}</span>
         <span class="meta">{{ item.created_at|stamp }}</span>
       </div>
       {% if item.blocked_reason %}<div class="analysis-state-message" role="note">{{ item.blocked_message }}</div>{% endif %}
@@ -431,10 +431,28 @@
       <h2>{{ data.summary }}</h2>
       {% endif %}
       {% if data.request_notes %}<details class="signal-evidence"><summary>Указания</summary><p class="record-note">{{ data.request_notes }}</p></details>{% endif %}
-      {% if data.method_check and data.method_check.status == 'manual' %}
+      {% if data.health_review %}
+      <div class="analysis-state-message" role="note">
+        <strong>{{ data.health_review.title }}</strong>
+        {% if data.draft_sessions %}<p>Проверьте упражнения и нагрузку перед отправкой спортсмену.</p>{% endif %}
+        {% if data.health_review.notes %}<details><summary>Что указано в анкете и журнале</summary><ul>
+          {% for note in data.health_review.notes %}<li>{{ note }}</li>{% endfor %}
+        </ul></details>{% endif %}
+      </div>
+      {% elif data.method_check and data.method_check.status == 'manual' %}
       <p class="analysis-state-message">Резервный черновик по анкете и каталогу. Проверьте его по своей методике.</p>
       {% elif data.method_check %}<details class="signal-evidence"><summary>{{ 'Дополнительная проверка методики пройдена' if data.method_check.status == 'passed' else 'Нужно уточнить условия методики' }}</summary><ul class="analysis-list">{% for check in data.method_check.checks %}<li>{{ check|replace('max_session_minutes','лимит длительности')|replace('hard_limits','числовые ограничения')|replace('coach_method','методика тренера')|replace('planning_calendar','календарь') }}</li>{% endfor %}</ul><p class="help">Содержание сверено ИИ с условиями карточки. Окончательное решение принимает тренер.</p></details>{% endif %}
       {% if data.signals %}<h3>Наблюдения</h3><ul class="analysis-list">{% for signal in data.signals %}<li>{{ signal.observation }}{% if signal.evidence %}<details class="signal-evidence"><summary>Записи, на которые опирается вывод</summary>{% for record in signal.evidence %}<p>{{ record.date|day }} · {% if record.title is defined %}{{ record.title }} · {{ record.status }}{% if record.rpe is not none %} · RPE {{ record.rpe }}{% endif %}{% if record.notes %} · {{ record.notes }}{% endif %}{% else %}Усталость {{ record.fatigue }}/10 · сон {{ record.sleep_quality }}/10{% if record.pain %} · {{ record.pain }}{% endif %}{% endif %}</p>{% endfor %}</details>{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if data.plan_outline %}
+      {% if data.plan_goal %}<p>{{ data.plan_goal }}</p>{% endif %}
+      <ol class="ai-sessions">
+        {% for slot in data.plan_outline %}<li><div class="record-title">
+          {% if slot.date %}<time datetime="{{ slot.date }}">{{ slot.date|day }}</time>{% else %}<span>Дата уточняется</span>{% endif %}
+          <strong>{{ 'Проверка допустимой нагрузки' if loop.first else 'Занятие после согласования' }}</strong>
+          {% if slot.place %}<span class="badge neutral">{{ slot.place }}</span>{% endif %}
+        </div></li>{% endfor %}
+      </ol>
+      {% endif %}
       {% if data.draft_sessions %}<ol class="ai-sessions">{% for session in data.draft_sessions %}<li><div class="record-title"><time>{{ session.date|day }}</time><strong>{{ session.title }}</strong><span class="badge neutral">{{ session.minutes }} мин</span></div>{% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}<details class="signal-evidence"><summary>Почему это занятие</summary><p>{{ session.reason }}</p></details>
         {% if item.can_approve and not athlete.training_paused and session.prescription %}
         <details class="optional">
@@ -445,7 +463,7 @@
             <input type="hidden" name="minutes" value="{{ session.minutes }}">
             <label>Дата<input name="day" type="date" min="{{ today }}" value="{{ session.date }}" required></label>
             <label>Название<input name="title" maxlength="100" value="{{ session.title }}" required></label>
-            {{ program_editor(session) }}
+            {{ program_editor(session, data.health_review.exercise_ids if data.health_review else none) }}
             <button type="submit" class="button secondary">Сохранить правки</button>
           </form>
         </details>
@@ -464,7 +482,7 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label>Дата<input name="day" type="date" min="{{ today }}" required></label>
           <label>Название<input name="title" maxlength="100" required></label>
-          {{ program_editor() }}
+          {{ program_editor(allowed_ids=data.health_review.exercise_ids if data.health_review else none) }}
           <button type="submit" class="button secondary">Добавить занятие</button>
         </form>
       </details>
@@ -483,7 +501,7 @@
       <form class="actions" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/review">
       <input type="hidden" name="csrf" value="{{ csrf }}">
         {% if item.can_approve and not athlete.training_paused %}
-          {% if data.method_check.status == 'manual' %}<label class="checkbox"><input name="confirm_method" type="checkbox" value="true" required> Проверил черновик по методике</label>{% endif %}
+          {% if data.method_check.status == 'manual' %}<label class="checkbox"><input name="confirm_method" type="checkbox" value="true" required> {{ 'Проверил ограничения, упражнения и нагрузку по методике' if data.health_review else 'Проверил черновик по методике' }}</label>{% endif %}
           <button class="button primary" type="submit" name="review" value="approved">{{ ('Отправить тренировку' if data.single_workout else 'Утвердить неделю') if data.draft_sessions else ('Утвердить замену' if data.draft_adjustments else 'Подтвердить план') }}</button>
         {% endif %}
         {% if data.status == 'draft_ready' %}

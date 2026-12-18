@@ -138,6 +138,68 @@ def test_filled_intake_can_publish_a_catalogue_draft_when_the_model_fails(signed
     assert 'BEGIN:VEVENT' not in athlete.get(path + '/training.ics').text
 
 
+def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_in, monkeypatch):
+    coach, athlete, path, today = signed_in
+    coach.post(path + '/workouts/1/delete')
+    limitations = 'Периодически возникает боль в плече при жимах над головой. Боль в пояснице после становой тяги.'
+    profile = {'name': 'Тестовый спортсмен', 'primary_goal': 'muscle_gain', 'level': 'intermediate',
+               'places': ['gym', 'home'], 'activity': 'auto', 'limitations': limitations,
+               'equipment_description': 'В зале — стандартные тренажёры. Дома — гантели.',
+               'session_minutes': 45, 'min_rest_days': 1, 'coach_method': 'Доступные дни: понедельник, среда, пятница'}
+    assert coach.post(path + '/profile', data=profile).status_code == 200
+    model = agent.DetailedWeekPlan(summary='Нужно проверить плечо и поясницу.', needs_review=True,
+                                   signals=[], questions=['Уточните допуск к нагрузке.'], sessions=[])
+    generator = AsyncMock(return_value=model)
+    monkeypatch.setattr(agent, 'request_draft', generator)
+    page = coach.post(path + '/analysis', data={'mode': 'plan'})
+    assert page.status_code == 200
+    sent = generator.await_args.args[0]
+    assert sent['coach_method'] == profile['coach_method'] and sent['training_profile']['limitations'] == limitations
+    row = page.context['analyses'][0]
+    result = row['payload']
+    assert result['status'] == 'draft_ready' and len(result['draft_sessions']) == 3
+    assert result['method_check']['status'] == 'manual' and set(result['health_review']['regions']) == {'плечевой пояс', 'спина'}
+    assert 'Указана боль или травма. Требуется проверка тренером' in page.text
+    assert 'Уточните допуск к нагрузке.' in page.text
+    for session in result['draft_sessions']:
+        assert store.date.fromisoformat(session['date']).weekday() in (0, 2, 4)
+        for exercise in session['prescription']['exercises']:
+            assert exercise['exercise_id'] not in {'db_rdl', 'kb_deadlift', 'db_press', 'lat_pulldown', 'supported_pullup'}
+            assert exercise['effort'] <= 3
+            assert not exercise['progression'] or not exercise['progression']['ready']
+
+    assert result['draft_sessions'][0]['title'] not in athlete.get(path + '?tab=plan').text
+    report_path = f"{path}/analyses/{row['id']}"
+    session = result['draft_sessions'][0]
+    fields = [{key: exercise[key] for key in ExerciseSet.model_fields} for exercise in session['prescription']['exercises']]
+    fields[1].update(exercise_id='db_rdl', repetitions=8, work_seconds=None)
+    assert coach.post(report_path + '/sessions', data={'session_date': session['date'], 'day': session['date'],
+                     'title': session['title'], 'prescription_focus': session['prescription']['focus'],
+                     'prescription_json': json.dumps(fields)}).status_code == 422
+    assert coach.post(report_path + '/review', data={'review': 'approved'}).status_code == 422
+    assert athlete.post(report_path + '/review', data={'review': 'approved', 'confirm_method': 'true'}).status_code == 403
+    assert coach.post(report_path + '/review', data={'review': 'approved', 'confirm_method': 'true'}).status_code == 200
+    plan = athlete.get(path + '?tab=plan').text
+    assert result['draft_sessions'][0]['title'] in plan and limitations not in plan
+
+
+def test_urgent_symptoms_save_the_schedule_without_assigning_exercises(signed_in, monkeypatch):
+    coach, _, path, _ = signed_in
+    complete_profile(coach, path)
+    coach.post(path + '/workouts/1/delete')
+    generator = AsyncMock()
+    monkeypatch.setattr(agent, 'request_draft', generator)
+    page = coach.post(path + '/analysis', data={'mode': 'single', 'request_notes': 'После тренировки была боль в груди.'})
+    row = page.context['analyses'][0]
+    result = row['payload']
+    assert result['single_workout'] and result['health_review']['urgent']
+    assert len(result['plan_outline']) == 1 and not result['draft_sessions']
+    assert 'До назначения упражнений нужна медицинская оценка.' in page.text
+    assert 'Отправить тренировку' not in page.text
+    assert coach.post(f"{path}/analyses/{row['id']}/review", data={'review': 'approved', 'confirm_method': 'true'}).status_code == 409
+    generator.assert_not_awaited()
+
+
 def test_measurement_progress_uses_saved_days_without_duplicating_changes_to_other_fields(signed_in):
     coach, athlete, path, today = signed_in
     form = {'goal': 'Улучшить общую подготовку', 'level': 'beginner', 'place': 'home',

@@ -222,8 +222,11 @@ async def test_profile_complaint_and_impossible_explicit_schedule_return_explana
     detailed_week['training_profile']['limitations'] = 'Болит левое колено'
     complaint = await agent.build_report(detailed_week, 'plan')
     assert complaint['status'] == 'review_required'
-    assert complaint['summary'] == 'В анкете указана боль.'
-    assert '2 из 3 занятий' in complaint['questions'][1]
+    assert complaint['health_review']['regions'] == ['ноги и таз']
+    assert len(complaint['plan_outline']) == 3
+    assert sum(bool(slot['date']) for slot in complaint['plan_outline']) == 2
+    assert not complaint['draft_sessions']
+    assert any('2 из 3 занятий' in question for question in complaint['questions'])
 
     detailed_week['training_profile']['limitations'] = 'Боли нет'
     conflict = await agent.build_report(detailed_week, 'plan')

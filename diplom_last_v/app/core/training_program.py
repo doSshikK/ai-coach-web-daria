@@ -90,6 +90,9 @@ def volume(entry):
 
 def progression(week, entry):
     """No invented weights or automatic weekly increase from aggregate RPE alone."""
+    if week.get('health_review'):
+        return {'ready': False, 'evidence_dates': [],
+                'next_step': 'Следующую нагрузку определяет тренер после проверки самочувствия.'}
     comparable=[]
     weights=[]
     weighted=bool(set(BY_ID[entry.exercise_id]['equipment']) & {'dumbbells','barbell','machines','cables','kettlebell'})
@@ -121,6 +124,11 @@ def progression(week, entry):
 def materialize(program: ProgramContent, week: dict) -> dict:
     profile=week.get('training_profile',{})
     allowed={e['id'] for e in eligible(profile)}
+    review = week.get('health_review')
+    if review:
+        allowed.intersection_update(review['exercise_ids'])
+        if review['hold'] or any(entry.effort > 3 or entry.sets > 2 for entry in program.exercises):
+            raise ValueError('Черновик требует проверки допустимой нагрузки. Допустимы только лёгкие варианты из каталога.')
     phases=Counter(e.phase for e in program.exercises)
     if any(not phases[phase] for phase in PHASES):
         raise ValueError('Нужны разминка, основная часть и завершение с конкретными упражнениями.')
@@ -162,6 +170,8 @@ def materialize(program: ProgramContent, week: dict) -> dict:
     prescription={'version':2,'focus':program.focus,'exercises':rows,'estimated_seconds':total,
                   'phase_minutes':{phase:math.ceil(seconds/60) for phase,seconds in phase_seconds.items()},
                   'time_basis':'Рабочие интервалы, отдых между подходами и сторонами; 45 секунд на переход между упражнениями. Повторения — по темпу упражнения, дистанции — по исходным показателям. Минуты округлены вверх; время этапов приблизительное.'}
+    if review:
+        prescription['health_review'] = True
     lines=[program.focus]
     for row in rows:
         lines.append(f"{PHASES[row['phase']]} · {row['name']}: {row['volume']}; отдых {row['rest_seconds']} сек; усилие {row['effort']}/10. {row['technique']}")

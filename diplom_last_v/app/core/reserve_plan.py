@@ -101,6 +101,40 @@ def reserve_sessions(week, offsets):
     return sessions
 
 
+def reserve_health_sessions(week, offsets):
+    profile = week['training_profile']
+    places = weekly_places(profile, week.get('request_notes', ''))
+    inventory = {key: items for key, items in equipment_by_place(profile).items() if key in places}
+    allowed = set(week['health_review']['exercise_ids'])
+    catalogue = [item for item in eligible(profile) if item['id'] in allowed]
+    priorities = [key for goal in reserve_goals(profile) for group in FOCUS_BY_GOAL[goal][1:] for key in group]
+    minutes = min(week['session_minutes'], week.get('hard_limits', {}).get('max_session_minutes', week['session_minutes']))
+    sessions = []
+    for index, offset in enumerate(offsets):
+        for place in places[index % len(places):] + places[:index % len(places)]:
+            available = {item['id'] for item in catalogue if place in exercise_places(item, inventory)}
+            general = ('easy_walk', 'march', 'shoulder_warmup', 'relax')
+            warmup = next((key for key in general if key in available), None)
+            cooldown = next((key for key in ('relax', *general) if key in available), None)
+            preferred = (*priorities, 'easy_walk', 'cycling', 'calf_raise', 'thoracic_rotation', 'chest_stretch', 'march')
+            if profile.get('activity') in ('running', 'cycling', 'swimming'):
+                preferred = [key for key in preferred if BY_ID[key]['activity'] == profile['activity']]
+            main = next((key for key in preferred if key in available), None)
+            if not (warmup and main and cooldown) or minutes < 7 or place == 'pool':
+                continue
+            blocks = [entry(warmup, 'warmup', 1, 0, 180, 0, 2),
+                      entry(main, 'main', 1, 6, 30 if '_stretch' in main else min(180, 60 * minutes - 390), 0, 3),
+                      entry(cooldown, 'cooldown', 1, 0, 120, 0, 2)]
+            if sum(seconds_for(block, profile) for block in blocks) + 90 > minutes * 60:
+                continue
+            name = BY_ID[main]['name']
+            sessions.append(DetailedSession(day_offset=offset, title=name,
+                focus=f'{PLACE_FOCUS[place]}: лёгкая нагрузка в пределах указанного объёма.',
+                reason='Вариант для тренера с учётом отмеченных ограничений и доступного инвентаря.', exercises=blocks))
+            break
+    return sessions
+
+
 def entry(key, phase, sets, reps, seconds, rest, effort, distance=0):
     mode = BY_ID[key]['mode']
     return ExerciseSet(exercise_id=key, phase=phase, sets=sets, rest_seconds=rest, effort=effort,

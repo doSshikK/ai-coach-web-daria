@@ -28,6 +28,7 @@ from app.core.weekly import ModelUnavailable
 from app.core import coach_agent
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError, session_place
 from app.core.groq_api import GroqRateLimited
+from app.core.health_review import assess_health
 from app.core.llm_settings import GROQ_BACKUP_MODELS, model_label
 from app.core.exercise_catalog import (
     ACTIVITIES, BY_ID, CATALOG, EQUIPMENT, EXCLUSION_TEXT_LENGTH, GOALS, LEVELS, PLACES,
@@ -1676,6 +1677,10 @@ async def edit_draft_session(
         week = single_workout_week(week)
     if original.get('request_notes'):
         week['request_notes'] = original['request_notes']
+    if original.get('health_review'):
+        week['health_review'] = assess_health(week)
+        if not week['health_review'] or week['health_review']['hold']:
+            raise HTTPException(409, 'Перед выбором упражнений уточните допустимую нагрузку.')
     try:
         updated_sessions = [entry for entry in sessions if entry is not previous]
         changed = None
@@ -1758,7 +1763,9 @@ def review_analysis(
                 raise HTTPException(409, "Сначала проверьте причину передачи и обновите данные.")
             check = result.get('method_check', {}).get('status')
             if check == 'manual' and not confirm_method:
-                raise HTTPException(422, 'Подтвердите проверку черновика по вашей методике перед отправкой.')
+                message = ('Подтвердите проверку ограничений, допустимости упражнений и нагрузки.'
+                           if result.get('health_review') else 'Подтвердите проверку черновика по вашей методике перед отправкой.')
+                raise HTTPException(422, message)
             if check not in ('passed', 'manual'):
                 raise HTTPException(409, "Повторите анализ, чтобы проверить черновик по методике перед утверждением.")
             end = store.today()
@@ -1809,6 +1816,7 @@ def review_analysis(
             (review, reviewed_at, Jsonb({**result, 'decision': {
                 'coach_id': account['id'], 'review': review, 'at': reviewed_at,
                 **({'method_confirmed': True} if review == 'approved' and check == 'manual' else {}),
+                **({'health_confirmed': True} if review == 'approved' and result.get('health_review') else {}),
             }}), analysis_id),
         )
     return redirect(profile_url(athlete_id, "analysis"), review)
