@@ -141,18 +141,34 @@ def verify_health_plan_quality(week, sessions):
     groups = [set(health_main_groups(keys)) for keys in main]
     if any(not selection for selection in groups) or not any(selection & relevant for selection in groups):
         raise ValueError('Основная часть не соответствует силовой цели. Нужны конкретные упражнения по цели.')
+    inventory = {place: set() for place in weekly_places(profile, week.get('request_notes', ''))}
+    by_place = equipment_by_place(profile)
+    allowed = set(week['health_review']['exercise_ids'])
+    for exercise in eligible(profile):
+        if exercise['id'] in allowed:
+            for place in exercise_places(exercise, by_place):
+                if place in inventory:
+                    inventory[place].add(exercise['id'])
     if primary == 'whole_body':
         combined = set().union(*groups)
         if len(combined & relevant) < 2 or any(len(selection) < 2 for selection in groups):
             raise ValueError('Для силового плана на всё тело нужны несколько упражнений из разных групп в каждом занятии.')
     method = week.get('coach_method', '') + '\n' + week.get('request_notes', '')
+    limit = min(week['session_minutes'], week.get('hard_limits', {}).get('max_session_minutes', week['session_minutes']))
+    if (primary == 'whole_body' and profile['level'] != 'beginner' and week['health_review']['max_effort'] > 3
+            and limit >= 25 and not re.search(r'(?:по |только )одн\w+ подход|\b1 подход\b', method, re.IGNORECASE)):
+        for session, selection in zip(sessions, groups):
+            plan = session['prescription']
+            available_groups = health_main_groups(inventory.get(plan['place'], set()))
+            count = min(3, len(available_groups))
+            sets = sum(row['sets'] for row in plan['exercises']
+                       if row['phase'] == 'main' and health_main_groups({row['exercise_id']}))
+            if len(selection) < count or sets < 2 * count:
+                raise ValueError(f'В силовом занятии недостаточно рабочего объёма. Подберите {count} разных движений и суммарно не меньше {2 * count} подходов.')
     repeats_requested = re.search(r'одинаков\w+ (?:состав|тренировк)|одну и ту же тренировку', method, re.IGNORECASE)
     if len(main) > 1 and all(keys == main[0] for keys in main[1:]) and not repeats_requested:
-        inventory = equipment_by_place(profile)
         places = {session['prescription']['place'] for session in sessions}
-        allowed = set(week['health_review']['exercise_ids'])
-        alternatives = {item['id'] for item in eligible(profile) if item['id'] in allowed
-                        and places.intersection(exercise_places(item, inventory))}
+        alternatives = set().union(*(inventory.get(place, set()) for place in places))
         purposeful_ids = {key for keys in HEALTH_MAIN_GROUPS.values() for key in keys}
         if (alternatives & purposeful_ids) - main[0]:
             raise ValueError('Основная часть всех занятий совпадает. Распределите упражнения и акценты по дням.')
@@ -186,7 +202,8 @@ def reserve_health_sessions(week, offsets):
                 ordered = sorted(ordered, key=lambda group: group not in relevant)
                 main = [next((key for key in HEALTH_MAIN_GROUPS[group] if key in available), None) for group in ordered]
                 main = [key for key in main if key]
-                desired = 4 if whole_body and index % 3 == 0 else 2 if index % 3 == 1 and len(main) == 3 else 3
+                desired = (4 if whole_body and index % 3 == 0 else
+                           2 if index % 3 == 1 and len(main) == 3 and review['max_effort'] <= 3 else 3)
                 main = main[:desired]
                 if not main or not relevant.intersection(health_main_groups(set(main))):
                     continue

@@ -176,7 +176,8 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
         assert store.date.fromisoformat(session['date']).weekday() in (0, 2, 4)
         assert 12 < session['minutes'] <= 45
         main = {e['exercise_id'] for e in session['prescription']['exercises'] if e['phase'] == 'main'}
-        assert len(main) >= 2 and 'calf_raise' not in main
+        assert len(main) >= 3 and 'calf_raise' not in main
+        assert sum(e['sets'] for e in session['prescription']['exercises'] if e['phase'] == 'main') >= 6
         main_groups.add(frozenset(main))
         for exercise in session['prescription']['exercises']:
             assert exercise['exercise_id'] not in {'db_rdl', 'kb_deadlift', 'lat_pulldown', 'supported_pullup'}

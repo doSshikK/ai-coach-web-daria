@@ -43,6 +43,21 @@ def test_time_is_computed_from_repetitions_rest_and_transitions(detailed_week,co
     assert not result['prescription']['exercises'][1]['progression']['ready']
 
 
+def test_health_draft_repairs_short_preparation_without_changing_strength_work(detailed_week, concrete):
+    detailed_week['health_review'] = {'hold': False, 'exercise_ids': ['march', 'glute_bridge', 'relax'],
+                                      'max_effort': 5, 'max_sets': 3}
+    concrete.exercises[0].work_seconds = 60
+    concrete.exercises[2].work_seconds = 30
+    result = fit_program(concrete, detailed_week)
+    prescription = result['prescription']
+    assert prescription['phase_minutes']['warmup'] == 3 and prescription['phase_minutes']['cooldown'] == 2
+    assert len(prescription['time_adjustments']) == 2
+    assert prescription['exercises'][1]['volume'] == '3 × 10 повт.'
+    assert not prescription['exercises'][1]['progression']['ready']
+    assert 'тренер' in prescription['exercises'][1]['progression']['next_step']
+    assert result['minutes'] <= detailed_week['session_minutes']
+
+
 def test_swim_distance_rest_and_known_pace_determine_time(detailed_week):
     detailed_week['training_profile']=TrainingProfile(primary_goal='endurance',activity='swimming',level='beginner',
         place='pool',limitations='Нет.',swim_pace_seconds_100m=150,swim_continuous_m=100).model_dump()

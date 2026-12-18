@@ -10,6 +10,8 @@ from app.core.exercise_catalog import BY_ID, eligible
 
 PHASES = {'warmup':'Разминка','main':'Основная часть','cooldown':'Завершение'}
 STRETCH_HOLD_LIMIT_SECONDS = 60
+MIN_PHASE_SECONDS = {'warmup': 180, 'cooldown': 120}
+TIMED_PREPARATION = {'easy_walk', 'relax', 'march', 'shoulder_warmup'}
 Short = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=160)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=100)]
 
@@ -162,7 +164,7 @@ def materialize(program: ProgramContent, week: dict) -> dict:
     if profile.get('level')=='beginner' and strength_sets>18:
         raise ValueError('Для начинающего черновик превышает ограничение продукта: 18 рабочих силовых подходов за занятие.')
     total=sum(phase_seconds.values()); minutes=math.ceil(total/60)
-    if phase_seconds['warmup']<180 or phase_seconds['cooldown']<120:
+    if any(phase_seconds[phase] < minimum for phase, minimum in MIN_PHASE_SECONDS.items()):
         raise ValueError('Разминка должна занимать не меньше 3 минут, завершение — не меньше 2 минут.')
     maximum=min(week['session_minutes'],week.get('hard_limits',{}).get('max_session_minutes',week['session_minutes']))
     if minutes>maximum:
@@ -183,7 +185,7 @@ def materialize(program: ProgramContent, week: dict) -> dict:
 
 
 def fit_program(program: ProgramContent,week: dict) -> dict:
-    """Reduce generated volume to the product limits before the independent method review."""
+    """Fit generated exercise durations to the product limits before review."""
     program = program.model_copy(deep=True)
     changes = []
     for entry in program.exercises:
@@ -191,13 +193,26 @@ def fit_program(program: ProgramContent,week: dict) -> dict:
                 and (entry.work_seconds or 0) > STRETCH_HOLD_LIMIT_SECONDS):
             entry.work_seconds = STRETCH_HOLD_LIMIT_SECONDS
             changes.append(f"{BY_ID[entry.exercise_id]['name']} · удержание сокращено до {entry.work_seconds} сек.")
+    if week.get('health_review'):
+        profile = week['training_profile']
+        allowed = TIMED_PREPARATION.intersection(week['health_review']['exercise_ids'])
+        for phase, minimum in MIN_PHASE_SECONDS.items():
+            blocks = [(index, entry) for index, entry in enumerate(program.exercises) if entry.phase == phase]
+            adjustment = next((entry for _, entry in blocks if entry.exercise_id in allowed and entry.work_seconds), None)
+            if adjustment is None:
+                continue
+            measured = sum(seconds_for(entry, profile) + (45 if index else 0) for index, entry in blocks)
+            if measured < minimum:
+                repetitions = adjustment.sets * BY_ID[adjustment.exercise_id]['sides']
+                adjustment.work_seconds += math.ceil((minimum - measured) / repetitions)
+                changes.append(f'{PHASES[phase]} · расчётное время доведено до {minimum // 60} мин.')
     for _ in range(24):
         try:
             result=materialize(program,week)
             if changes:
                 result['prescription']['time_adjustments']=changes
                 for row in result['prescription']['exercises']:
-                    if row['progression']:
+                    if row['progression'] and not week.get('health_review'):
                         row['progression']={'ready':False,'evidence_dates':[],
                             'next_step':'Повторить объём, уменьшенный под лимит времени. Повышение — только после сопоставимых отчётов и нового расчёта длительности.'}
             return result
