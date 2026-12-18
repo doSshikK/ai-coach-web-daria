@@ -1617,6 +1617,7 @@ async def run_analysis(
             and previous['created_at']>=int(time.time())-300
             and previous['result'].get('status')=='draft_ready'
             and previous['result'].get('kind')==report_kind
+            and (report_kind != 'plan' or previous['result'].get('duration_target'))
             and bool(previous['result'].get('single_workout')) == (mode == 'single')
             and previous['result'].get('model') in usable_models
             and previous['result'].get('request_notes','')==request_notes

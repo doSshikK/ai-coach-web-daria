@@ -22,7 +22,10 @@ from app.core.exercise_catalog import (
     exercise_exclusions, exercise_places, location_label, selected_places, weekly_places,
 )
 from app.core.training_profile import BODY_CIRCUMFERENCES, TrainingProfile
-from app.core.training_program import DetailedSession, DetailedAdjustment, materialize, fit_program, verify_goal_coverage, validate_saved_prescription
+from app.core.training_program import (
+    DetailedAdjustment, DetailedSession, duration_target, fit_program, materialize,
+    session_time_limit, validate_saved_prescription, verify_goal_coverage,
+)
 from app.core.health_review import NO_LIMITATIONS, SYMPTOM, ALARM, assess_health, symptom_text
 from app.core.reserve_plan import (
     HEALTH_GROUP_LABELS, PLACE_FOCUS, health_main_groups, relevant_strength_groups,
@@ -43,8 +46,7 @@ class DraftConstraintError(ValueError):
 
 
 def verify_limits(week: dict, sessions: list[dict]) -> None:
-    limits = week.get("hard_limits", {})
-    maximum = min(week["session_minutes"], limits.get("max_session_minutes", week["session_minutes"]))
+    maximum = session_time_limit(week)
     if any(item["minutes"] > maximum for item in sessions):
         raise DraftConstraintError(f"Занятие превышает установленный лимит {maximum} мин.")
     verify_rest_days(week, sessions)
@@ -393,8 +395,7 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
         "hard_limits задаёт обязательные числовые ограничения: длительность не больше max_session_minutes, "
         "между занятиями не меньше min_rest_days полных дней без занятий. Учитывай также уже назначенные занятия. "
         "Структура занятия: разминка, основная часть, завершение. "
-        "Лимиты минут — верхние границы, а не обязательная длительность. Не увеличивай занятие, "
-        "чтобы заполнить всё доступное время; при analysis запрещено любое увеличение. "
+        "При analysis запрещено любое увеличение длительности существующего занятия. "
         "title — название занятия без дат и слов вроде 'завтра' или 'через 3 дня'. Даты покажет программа. "
         "Название обязано соответствовать упражнениям: вращение на велотренажёре называй велотренировкой, "
         "не бегом; плавание не называй бегом или велотренировкой. "
@@ -508,6 +509,18 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
         )
     context = model_context(week)
     if mode == "plan":
+        context['duration_target'] = duration_target(week)
+        instructions += (
+            ' duration_target.minutes — желаемая длительность каждого занятия и верхний предел. '
+            'Цель — диапазон от near_target_minutes до minutes с учётом разминки, рабочей части, отдыха, '
+            '45 секунд на переходы и завершения. Подбирай рабочие блоки по цели и методике под этот диапазон. '
+            'Сверяй расчёт по подходам и времени, особенно при 60–90 мин. Соблюдай ограничения из анкеты '
+            'и методики. Если заданный диапазон недостижим с указанными возможностями, дай обоснованный '
+            'более короткий вариант и укажи конкретную причину в reason. Не растягивай паузы и не добавляй '
+            'упражнения без связи с целью только ради длительности.'
+        )
+        if week.get('health_review', {}).get('max_effort', 5) <= 3:
+            instructions += ' При ограничении усилия до 3/10 не расширяй объём ради заданного времени.'
         weekdays = available_weekdays(week)
         if week.get('health_review') or len(weekdays) < 7 or week.get("hard_limits", {}).get("min_rest_days") or week.get("adjacent_sessions"):
             context["allowed_schedules"] = available_plan_offsets(week, weekdays, week["sessions_per_week"])
@@ -668,6 +681,8 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
                 verify_goal_coverage(week, result['draft_sessions'])
         except ValueError as error:
             raise DraftConstraintError(str(error)) from error
+        if isinstance(draft, DetailedWeekPlan):
+            result['duration_target'] = duration_target(week)
     return handoff(result, "draft_ready", draft.summary, "Проверьте черновик. После утверждения занятия появятся в плане спортсмена.")
 
 
@@ -713,6 +728,7 @@ async def plan_with_health_review(week: dict, health: dict) -> dict:
     if health.get('urgent'):
         questions = ['До назначения упражнений нужна медицинская оценка.']
     prepare_exercises = bool(offsets and not (unfilled or conflict or health['hold']))
+    best_model = None
     if prepare_exercises:
         try:
             async with asyncio.timeout(55):
@@ -723,6 +739,7 @@ async def plan_with_health_review(week: dict, health: dict) -> dict:
                         questions.extend(draft.questions)
                         if ALARM.search(symptom_text(' '.join([draft.summary, *draft.questions]))):
                             prepare_exercises = False
+                            best_model = None
                         break
                     if not isinstance(draft, DetailedWeekPlan) or draft.questions:
                         break
@@ -735,14 +752,19 @@ async def plan_with_health_review(week: dict, health: dict) -> dict:
                         session.title = ('Силовые · ' if relevant_strength_groups(profile) else 'Акцент · ') + focus
                         marker = PLACE_MARKER.match(session.focus)
                         session.focus = (marker[1] + ': ' if marker else '') + focus
-                        session.reason = 'Акцент занятия выбран по цели и доступному инвентарю.'
                     try:
                         checked = validated_report(data, draft, 'plan', deepcopy(result))
                     except DraftConstraintError as error:
                         revision = {'issues': [str(error)], 'previous_draft': draft.model_dump(mode='json')}
                         continue
                     checked.update(summary='Черновик с учётом самочувствия', method_check=manual_method_check(), questions=questions)
-                    return checked
+                    if duration_shortfall(checked) == 0:
+                        return checked
+                    if best_model is None or duration_shortfall(checked) < duration_shortfall(best_model):
+                        best_model = checked
+                    if health['max_effort'] <= 3:
+                        break
+                    revision = duration_revision(checked, draft)
         except (ModelUnavailable, TimeoutError, ValueError, KeyError) as error:
             logger.info('Using catalogue for health-review draft: %s', type(error).__name__)
     if prepare_exercises:
@@ -753,10 +775,13 @@ async def plan_with_health_review(week: dict, health: dict) -> dict:
             checked = validated_report(data, draft, 'plan', deepcopy(result))
             checked.pop('model', None)
             checked.update(method_check=manual_method_check(), questions=questions)
-            return checked
+            if best_model is None or duration_shortfall(checked) < duration_shortfall(best_model):
+                return checked
         except (ValueError, KeyError) as error:
             logger.info('Saving only a schedule for health review: %s', type(error).__name__)
             questions.append('Уточните допустимые упражнения для основной цели, чтобы собрать содержательную рабочую часть.')
+    if best_model:
+        return best_model
 
     start = date.fromisoformat(week['analysis_date'])
     available = {**week, 'adjacent_sessions': week.get('adjacent_sessions', []) + week['current_plan']}
@@ -773,6 +798,20 @@ async def plan_with_health_review(week: dict, health: dict) -> dict:
     result['questions'] = [*questions, *unfilled, *([conflict] if conflict else [])]
     return handoff(result, 'review_required', 'Расписание подготовлено. Нагрузка ждёт уточнения.',
                    'Сверьте самочувствие, ограничения и методику перед назначением занятий.')
+
+
+def duration_shortfall(result: dict) -> int:
+    minimum = result['duration_target']['near_target_minutes']
+    return sum(max(0, minimum - session['minutes']) for session in result['draft_sessions'])
+
+
+def duration_revision(result: dict, draft: DetailedWeekPlan) -> dict:
+    target = result['duration_target']
+    minutes = ', '.join(str(session['minutes']) for session in result['draft_sessions'])
+    return {'issues': [f'Расчёт дал {minutes} мин. Цель {target["near_target_minutes"]}–{target["minutes"]} мин, '
+                       'если хватает допустимой работы по цели. Сохрани защитные ограничения. '
+                       'При меньшей длительности конкретно объясни причину.'],
+            'previous_draft': draft.model_dump(mode='json')}
 
 
 async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis") -> dict:
@@ -865,6 +904,7 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
             "Предусмотри разминку, завершение и восстановление. Без максимальных усилий. "
             "При признаках боли или травмы передай решение тренеру."
         )}
+    best_timed_plan = None
     try:
         async with asyncio.timeout(65 if mode == 'plan' and week.get('training_profile') and reserve_allowed(week) else 180):
             revision = None
@@ -878,6 +918,8 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
                     revision = {"issues": [str(error)], "previous_draft": draft.model_dump(mode="json")}
                     continue
                 if candidate["status"] != "draft_ready":
+                    if best_timed_plan is not None and candidate['status'] == 'needs_input':
+                        return best_timed_plan
                     profile = week.get('training_profile', {})
                     if (not attempt and mode == 'plan' and candidate['questions']
                             and set(selected_places(profile)) & {'gym', 'home'}
@@ -902,10 +944,19 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
                     "model": review._model_used or model_label(), "source": review._provider_used,
                 }
                 if review.verdict == "passed":
-                    return candidate
+                    if not candidate.get('duration_target') or duration_shortfall(candidate) == 0:
+                        return candidate
+                    if best_timed_plan is None or duration_shortfall(candidate) < duration_shortfall(best_timed_plan):
+                        best_timed_plan = candidate
+                    if attempt:
+                        return best_timed_plan
+                    revision = duration_revision(candidate, draft)
+                    continue
                 if review.verdict == "revise" and not attempt:
                     revision = {"issues": review.issues, "previous_draft": draft.model_dump(mode="json")}
                     continue
+                if best_timed_plan is not None:
+                    return best_timed_plan
                 candidate["draft_sessions"] = []
                 candidate["draft_adjustments"] = []
                 candidate["questions"] = review.questions or review.issues
@@ -913,13 +964,25 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
                                "Для черновика нужна проверка условий тренером.",
                                "Уточните отмеченные условия и запустите анализ снова. План не изменён.")
     except StructuredResponseError as error:
+        if best_timed_plan:
+            return best_timed_plan
         raise ModelUnavailable("ИИ не вернул корректный черновик. Повторите попытку.") from error
     except TimeoutError as error:
+        if best_timed_plan:
+            return best_timed_plan
         raise ModelUnavailable("Запрос ИИ превысил три минуты. Повторите позже. План не изменён.") from error
     except DraftConstraintError as error:
+        if best_timed_plan:
+            return best_timed_plan
         raise ModelUnavailable(f"Черновик не прошёл проверку: {error} Изменения не сохранены. Повторите запрос или измените настройки тренера.") from error
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        if best_timed_plan:
+            return best_timed_plan
         logger.warning("Coach draft unavailable or invalid (%s)", type(error).__name__)
         raise ModelUnavailable(
             "ИИ не вернул корректный черновик. Проверьте подключение выбранной модели и повторите запрос. План не изменён."
         ) from error
+    except ModelUnavailable:
+        if best_timed_plan:
+            return best_timed_plan
+        raise

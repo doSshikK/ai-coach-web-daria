@@ -4,8 +4,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core import coach_agent as agent
+from app.core.reserve_plan import reserve_sessions
 from app.core.training_profile import TrainingProfile
-from app.core.training_program import ExerciseSet, ProgramContent, materialize, fit_program, verify_goal_coverage
+from app.core.training_program import ExerciseSet, ProgramContent, duration_target, materialize, fit_program, verify_goal_coverage
 
 
 def entry(key, phase, sets=1, reps=None, seconds=None, meters=None, rest=0, effort=3):
@@ -56,6 +57,23 @@ def test_health_draft_repairs_short_preparation_without_changing_strength_work(d
     assert not prescription['exercises'][1]['progression']['ready']
     assert 'тренер' in prescription['exercises'][1]['progression']['next_step']
     assert result['minutes'] <= detailed_week['session_minutes']
+
+
+def test_reserve_scales_full_body_plan_toward_ninety_minutes(detailed_week):
+    detailed_week['training_profile'] = TrainingProfile(primary_goal='muscle_gain', level='intermediate',
+        place='gym', limitations='Нет', equipment_description='Стандартный зал').model_dump()
+    detailed_week['session_minutes'] = 90
+    detailed_week['hard_limits']['max_session_minutes'] = 90
+    target = duration_target(detailed_week)
+    assert target == {'minutes': 90, 'near_target_minutes': 77}
+    session = reserve_sessions(detailed_week, (1,))[0]
+    workout = materialize(session, detailed_week)
+    assert target['near_target_minutes'] <= workout['minutes'] <= target['minutes']
+    assert all(row['work_seconds'] <= 540 for row in workout['prescription']['exercises'] if row['work_seconds'])
+    detailed_week['hard_limits']['max_session_minutes'] = 35
+    assert duration_target(detailed_week) == {'minutes': 35, 'near_target_minutes': 30}
+    short = materialize(reserve_sessions(detailed_week, (1,))[0], detailed_week)
+    assert short['minutes'] <= 35
 
 
 def test_swim_distance_rest_and_known_pace_determine_time(detailed_week):

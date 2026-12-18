@@ -3,7 +3,7 @@
 import re
 
 from app.core.exercise_catalog import BY_ID, eligible, equipment_by_place, exercise_places, weekly_places
-from app.core.training_program import DetailedSession, ExerciseSet, seconds_for
+from app.core.training_program import DetailedSession, ExerciseSet, duration_target, seconds_for, session_time_limit
 
 
 FOCUS_BY_GOAL = {
@@ -43,6 +43,20 @@ HEALTH_GROUP_LABELS = {'pull': 'спина', 'push': 'жимовые движе�
                        'legs_back': 'задняя поверхность бедра', 'legs_hip': 'ягодицы', 'core': 'корпус'}
 
 
+def stage_seconds(week, *, longer=True):
+    target = session_time_limit(week)
+    if not longer or target < 40:
+        return 180, 120
+    return min(540, target * 6), min(360, target * 4)
+
+
+def preparation_sets(main, extended):
+    if not extended:
+        return []
+    return [entry(key, 'warmup', 1, 8, 0, 0, 2)
+            for key in main if BY_ID[key]['mode'] == 'reps'][:min(2, max(0, 10 - len(main)))]
+
+
 def reserve_goals(profile):
     primary = profile['primary_goal']
     text = ' '.join(profile.get(key, '') for key in ('primary_goal_text', 'additional_goals_text', 'goal_outcome')).casefold().replace('ё', 'е')
@@ -57,11 +71,12 @@ def reserve_sessions(week, offsets):
     inventory = {key: items for key, items in equipment_by_place(profile).items() if key in places}
     catalogue = eligible(profile)
     goals = reserve_goals(profile)
-    maximum = min(week['session_minutes'], week.get('hard_limits', {}).get('max_session_minutes', week['session_minutes']))
+    maximum = session_time_limit(week)
     limit = maximum * 60
     level = profile['level']
     activity = profile.get('activity', 'auto')
     explicit_sport = activity in ('swimming', 'running', 'cycling')
+    longer_strength = maximum >= 40 and bool(relevant_strength_groups(profile))
     sessions = []
     for index, offset in enumerate(offsets):
         used_places = places[index % len(places):] + places[:index % len(places)]
@@ -77,6 +92,22 @@ def reserve_sessions(week, offsets):
                 groups = [*groups, *(group for goal in goals[1:] for group in FOCUS_BY_GOAL[goal][1:])]
             main = list(dict.fromkeys(next((key for key in group if key in available), None) for group in groups))
             main = [key for key in main if key]
+            if longer_strength:
+                # Add related movement patterns before including accessory variations of the same pattern.
+                ordered = HEALTH_DAY_GROUPS[index % len(HEALTH_DAY_GROUPS)]
+                for group in ordered:
+                    keys = HEALTH_MAIN_GROUPS[group]
+                    if not set(main).intersection(keys):
+                        alternate = next((key for key in keys if key in available), None)
+                        if alternate:
+                            main.append(alternate)
+                targets = set(goals)
+                if 'whole_body' in targets:
+                    targets.update(('legs', 'back', 'core', 'glutes', 'muscle_gain'))
+                accessories = [item['id'] for item in catalogue if item['id'] in available and item['mode'] == 'reps'
+                               and targets.intersection(item['targets'])]
+                move_count = 6 if level == 'beginner' else 9 if maximum >= 75 else 8
+                main = list(dict.fromkeys([*main, *accessories]))[:move_count]
             if not main:
                 continue
             if place == 'pool' and all(BY_ID[key]['activity'] == 'swimming' for key in main):
@@ -96,26 +127,35 @@ def reserve_sessions(week, offsets):
                 cooldown_key = next((key for key in ('relax', 'easy_walk', 'shoulder_warmup') if key in available), None)
                 if not warmup_key or not cooldown_key:
                     continue
-                warmup = entry(warmup_key, 'warmup', 1, 0, 180, 0, 2)
-                cooldown = entry(cooldown_key, 'cooldown', 1, 0, 120, 0, 2)
+                warmup_seconds, cooldown_seconds = stage_seconds(week, longer=longer_strength)
+                warmup = entry(warmup_key, 'warmup', 1, 0, warmup_seconds, 0, 2)
+                cooldown = entry(cooldown_key, 'cooldown', 1, 0, cooldown_seconds, 0, 2)
+            prepared = preparation_sets(main, longer_strength and maximum >= 60 and level != 'beginner')
+            # A preparation set only belongs in the plan if its working exercise fits as well.
             budget = limit - seconds_for(warmup, profile) - seconds_for(cooldown, profile) - 45
             exercises = []
             for key in main:
-                for sets, reps, seconds in ((2, 8, 30), (1, 6, 20), (1, 4, 10)):
+                choices = ((3, 10, 30), (2, 8, 30), (1, 6, 20)) if longer_strength else ((2, 8, 30), (1, 6, 20), (1, 4, 10))
+                for sets, reps, seconds in choices:
                     if key in ('cycling', 'easy_run', 'easy_walk', 'march'):
                         seconds *= 8
-                    block = entry(key, 'main', sets, reps, seconds, 60 if BY_ID[key]['mode'] == 'reps' else 30,
+                    compound = key in {'db_rdl', 'hip_thrust', 'cable_row', 'db_press', 'chest_supported_row',
+                                       'box_squat', 'goblet_squat', 'supported_pullup'}
+                    rest = (150 if maximum >= 75 and compound else 120) if longer_strength and BY_ID[key]['sides'] == 1 else 60
+                    block = entry(key, 'main', sets, reps, seconds, rest if BY_ID[key]['mode'] == 'reps' else 30,
                                   4 if level == 'beginner' else 5, step)
                     cost = seconds_for(block, profile) + 45
+                    cost += sum(seconds_for(item, profile) + 45 for item in prepared if item.exercise_id == key)
                     if cost <= budget:
                         exercises.append(block)
                         budget -= cost
                         break
             if exercises:
+                used = {item.exercise_id for item in exercises}
                 sessions.append(DetailedSession(day_offset=offset, title=focus,
                     focus=f'{PLACE_FOCUS[place]}: {focus.lower()}.',
                     reason='Стартовый объём по цели, уровню и доступному оборудованию.',
-                    exercises=[warmup, *exercises, cooldown]))
+                    exercises=[warmup, *(item for item in prepared if item.exercise_id in used), *exercises, cooldown]))
                 break
     return sessions
 
@@ -154,7 +194,7 @@ def verify_health_plan_quality(week, sessions):
         if len(combined & relevant) < 2 or any(len(selection) < 2 for selection in groups):
             raise ValueError('Для силового плана на всё тело нужны несколько упражнений из разных групп в каждом занятии.')
     method = week.get('coach_method', '') + '\n' + week.get('request_notes', '')
-    limit = min(week['session_minutes'], week.get('hard_limits', {}).get('max_session_minutes', week['session_minutes']))
+    limit = session_time_limit(week)
     if (primary == 'whole_body' and profile['level'] != 'beginner' and week['health_review']['max_effort'] > 3
             and limit >= 25 and not re.search(r'(?:по |только )одн\w+ подход|\b1 подход\b', method, re.IGNORECASE)):
         for session, selection in zip(sessions, groups):
@@ -184,7 +224,10 @@ def reserve_health_sessions(week, offsets):
     priorities = [key for goal in reserve_goals(profile) for group in FOCUS_BY_GOAL[goal][1:] for key in group]
     relevant = relevant_strength_groups(profile)
     whole_body = reserve_goals(profile)[0] == 'whole_body'
-    minutes = min(week['session_minutes'], week.get('hard_limits', {}).get('max_session_minutes', week['session_minutes']))
+    minutes = session_time_limit(week)
+    longer_strength = minutes >= 40 and review['max_effort'] > 3 and bool(relevant)
+    warmup_seconds, cooldown_seconds = stage_seconds(week, longer=longer_strength)
+    near_target_seconds = duration_target(week)['near_target_minutes'] * 60
     sessions = []
     for index, offset in enumerate(offsets):
         for place in places[index % len(places):] + places[:index % len(places)]:
@@ -202,22 +245,34 @@ def reserve_health_sessions(week, offsets):
                 ordered = sorted(ordered, key=lambda group: group not in relevant)
                 main = [next((key for key in HEALTH_MAIN_GROUPS[group] if key in available), None) for group in ordered]
                 main = [key for key in main if key]
-                desired = (4 if whole_body and index % 3 == 0 else
+                desired = (6 if longer_strength and index % 3 == 0 else 5 if longer_strength else
+                           4 if whole_body and index % 3 == 0 else
                            2 if index % 3 == 1 and len(main) == 3 and review['max_effort'] <= 3 else 3)
                 main = main[:desired]
                 if not main or not relevant.intersection(health_main_groups(set(main))):
                     continue
+                if longer_strength and minutes >= 60 and profile['level'] != 'beginner':
+                    lower_accessories = ('glute_bridge', 'side_lying_abduction', 'seated_leg_curl')
+                    if whole_body or relevant.intersection({'legs_back', 'legs_hip'}):
+                        accessory = next((key for key in lower_accessories if key in available and key not in main), None)
+                        if accessory:
+                            main.append(accessory)
             else:
                 main = [key for key in dict.fromkeys(preferred) if key in available][:2]
-            budget = minutes * 60 - 180 - 120 - 45
+            prepared = preparation_sets(main, longer_strength and minutes >= 60 and profile['level'] != 'beginner')
+            budget = minutes * 60 - warmup_seconds - cooldown_seconds - 45
             blocks = []
             for key in main:
+                if blocks and minutes * 60 - budget >= near_target_seconds:
+                    break
                 sets = review['max_sets'] if profile['level'] != 'beginner' else 2
                 for count in range(sets, 0, -1):
                     seconds = min(45 if '_stretch' in key else 180, max(10, budget - 45))
-                    block = entry(key, 'main', count, 10, seconds, 75 if BY_ID[key]['mode'] == 'reps' else 20,
+                    rest = 120 if longer_strength and BY_ID[key]['sides'] == 1 else 75
+                    block = entry(key, 'main', count, 10, seconds, rest if BY_ID[key]['mode'] == 'reps' else 20,
                                   review['max_effort'])
                     cost = seconds_for(block, profile) + 45
+                    cost += sum(seconds_for(item, profile) + 45 for item in prepared if item.exercise_id == key)
                     if cost <= budget:
                         blocks.append(block)
                         budget -= cost
@@ -225,12 +280,15 @@ def reserve_health_sessions(week, offsets):
             if not blocks or (whole_body and relevant and len(blocks) < 2):
                 continue
             groups = health_main_groups({block.exercise_id for block in blocks})
+            used = {block.exercise_id for block in blocks}
             focus = ', '.join(HEALTH_GROUP_LABELS[group] for group in groups) or BY_ID[blocks[0].exercise_id]['name'].lower()
             name = f'Силовые · {focus}' if relevant else BY_ID[blocks[0].exercise_id]['name']
             sessions.append(DetailedSession(day_offset=offset, title=name,
                 focus=f'{PLACE_FOCUS[place]}: {focus}.',
                 reason='Рабочая часть подобрана по цели и инвентарю. Допустимость нагрузки проверяет тренер.',
-                exercises=[entry(warmup, 'warmup', 1, 0, 180, 0, 2), *blocks, entry(cooldown, 'cooldown', 1, 0, 120, 0, 2)]))
+                exercises=[entry(warmup, 'warmup', 1, 0, warmup_seconds, 0, 2),
+                           *(item for item in prepared if item.exercise_id in used), *blocks,
+                           entry(cooldown, 'cooldown', 1, 0, cooldown_seconds, 0, 2)]))
             break
     return sessions
 

@@ -384,7 +384,7 @@
   <section class="panel form-panel action-panel">
     {% set retry = request.state.analysis_retry|default({}) %}
     <h2>План с ИИ</h2>
-    <p>Занятий в неделю · {{ athlete.sessions_per_week }} · до {{ week.hard_limits.max_session_minutes }} мин</p>
+    <p>Занятий в неделю · {{ athlete.sessions_per_week }} · ориентир {{ week.hard_limits.max_session_minutes }} мин</p>
     <div class="ai-links">
       <a class="text-link" href="/athletes/{{ athlete.id }}?tab=overview#profile-settings">{{ 'Анкета' if intake_ready else 'Заполнить анкету' }}</a>
       <a class="text-link" href="/settings#method-settings">Методика</a>
@@ -454,7 +454,11 @@
         </div></li>{% endfor %}
       </ol>
       {% endif %}
-      {% if data.draft_sessions %}<ol class="ai-sessions">{% for session in data.draft_sessions %}<li><div class="record-title"><time>{{ session.date|day }}</time><strong>{{ session.title }}</strong><span class="badge neutral">{{ session.minutes }} мин</span></div>{% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}<details class="signal-evidence"><summary>Почему это занятие</summary><p>{{ session.reason }}</p></details>
+      {% if data.draft_sessions %}<ol class="ai-sessions">{% for session in data.draft_sessions %}<li><div class="record-title"><time>{{ session.date|day }}</time><strong>{{ session.title }}</strong><span class="badge neutral">{{ session.minutes }} мин</span></div>
+        {% if data.duration_target and session.minutes < data.duration_target.near_target_minutes %}
+        <p class="help">Ориентир {{ data.duration_target.minutes }} мин. {% if data.source == 'catalogue' and data.health_review %}Черновик короче из-за подбора упражнений с учётом жалоб и ограничения до {{ data.health_review.max_sets }} подходов на упражнение.{% else %}Проверьте расчётный объём и обоснование более короткого занятия.{% endif %}</p>
+        {% endif %}
+        {% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}<details class="signal-evidence"><summary>Почему это занятие</summary><p>{{ session.reason }}</p></details>
         {% if item.can_approve and not athlete.training_paused and session.prescription %}
         <details class="optional">
           <summary>Редактировать черновик занятия</summary>
@@ -498,6 +502,14 @@
       {% if item.review == 'approved' %}<a class="text-link" href="/athletes/{{ athlete.id }}?tab=plan">Открыть план</a>{% endif %}
       {% if item.review == 'pending' %}
       <div class="analysis-decisions">
+      {% if item.is_latest and not item.blocked_reason and not athlete.training_paused and data.draft_sessions and not data.duration_target %}
+      <form method="post" action="/athletes/{{ athlete.id }}/analysis" data-async-label="Пересобираем черновик…">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="mode" value="{{ item.refresh_mode }}">
+        <input type="hidden" name="request_notes" value="{{ data.request_notes or '' }}">
+        <button class="button secondary" type="submit">Пересобрать под заданную длительность</button>
+      </form>
+      {% endif %}
       {% if item.blocked_reason in ('stale', 'method', 'plan_requirements') %}<form method="post" action="/athletes/{{ athlete.id }}/analysis" data-async-label="Обновляем разбор…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="{{ item.refresh_mode }}"><input type="hidden" name="request_notes" value="{{ data.request_notes or '' }}"><button class="button primary" type="submit">{{ 'Обновить черновик недели' if item.refresh_mode == 'plan' else 'Обновить разбор' }}</button></form>{% elif item.blocked_reason == 'superseded' %}<a class="button secondary" href="#analysis-{{ analyses[0].id }}">К последнему разбору</a>{% endif %}
       <form class="actions" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/review">
       <input type="hidden" name="csrf" value="{{ csrf }}">

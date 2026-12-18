@@ -145,7 +145,7 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
     profile = {'name': 'Тестовый спортсмен', 'primary_goal': 'muscle_gain', 'level': 'intermediate',
                'places': ['gym', 'home'], 'activity': 'auto', 'limitations': limitations,
                'equipment_description': 'В зале — стандартные тренажёры. Дома — гантели.',
-               'session_minutes': 45, 'min_rest_days': 1, 'coach_method': 'Доступные дни: понедельник, среда, пятница'}
+               'session_minutes': 90, 'min_rest_days': 1, 'coach_method': 'Доступные дни: понедельник, среда, пятница'}
     assert coach.post(path + '/profile', data=profile).status_code == 200
     def repeated_calf_draft(week, mode, **kwargs):
         return agent.DetailedWeekPlan(summary='Одинаковые короткие занятия.', needs_review=False, signals=[], questions=[], sessions=[
@@ -165,16 +165,18 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
     row = page.context['analyses'][0]
     result = row['payload']
     assert result['status'] == 'draft_ready' and len(result['draft_sessions']) == 3
+    assert result['duration_target'] == {'minutes': 90, 'near_target_minutes': 77}
     assert result['method_check']['status'] == 'manual' and set(result['health_review']['regions']) == {'плечевой пояс', 'спина'}
     assert result['goal_checked'] and result['source'] == 'catalogue' and generator.await_count == 2
     assert 'силовой цели' in generator.await_args_list[1].kwargs['revision']['issues'][0]
     assert 'Указана боль или травма. Требуется проверка тренером' in page.text
     assert 'Становые тяги и наклоны с отягощением' in page.text
     assert 'Вертикальные жимы и нагрузка над головой' in page.text
+    assert 'Ориентир 90 мин.' in page.text
     main_groups = set()
     for session in result['draft_sessions']:
         assert store.date.fromisoformat(session['date']).weekday() in (0, 2, 4)
-        assert 12 < session['minutes'] <= 45
+        assert 40 <= session['minutes'] <= 90
         main = {e['exercise_id'] for e in session['prescription']['exercises'] if e['phase'] == 'main'}
         assert len(main) >= 3 and 'calf_raise' not in main
         assert sum(e['sets'] for e in session['prescription']['exercises'] if e['phase'] == 'main') >= 6
@@ -267,7 +269,7 @@ def test_v2_generation_keeps_coach_approval_and_rechecks_canonical_content(signe
     assert 'Ягодичный мост на полу' in response.text and '3 × 10 повт.' in response.text
     repeated=coach.post(path+'/analysis',data={'mode':'plan'})
     assert repeated.status_code==200 and 'Открыт готовый черновик' in repeated.text
-    assert agent.request_draft.await_count==1
+    assert agent.request_draft.await_count == 2  # Initial generation and one retry for duration.
     assert 'Ягодичный мост на полу' not in athlete.get(path+'?tab=plan').text
     with store.connection() as db:
         record=db.execute('SELECT result FROM analyses WHERE id=1').fetchone()['result']

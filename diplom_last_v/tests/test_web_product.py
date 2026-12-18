@@ -282,7 +282,7 @@ def test_generated_week_requires_review_and_is_applied_once(signed_in, monkeypat
     assert "Бег с ходьбой 1" in plan and "Основная часть · около 15 мин" in plan
     again = coach.post(f"{profile}/analysis", data={"mode": "plan"})
     assert "План на неделю уже существует" in again.text
-    assert model.await_count == 1
+    assert model.await_count == 2  # A short first plan was retried before publication.
 
 
 def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signed_in, monkeypatch):

@@ -16,6 +16,16 @@ Short = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_
 Title = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=100)]
 
 
+def session_time_limit(week: dict) -> int:
+    available = week['session_minutes']
+    return min(available, week.get('hard_limits', {}).get('max_session_minutes', available))
+
+
+def duration_target(week: dict) -> dict:
+    minutes = session_time_limit(week)
+    return {'minutes': minutes, 'near_target_minutes': math.ceil(minutes * 0.85)}
+
+
 class ExerciseSet(BaseModel):
     model_config = ConfigDict(extra='forbid')
     exercise_id: str
@@ -166,7 +176,7 @@ def materialize(program: ProgramContent, week: dict) -> dict:
     total=sum(phase_seconds.values()); minutes=math.ceil(total/60)
     if any(phase_seconds[phase] < minimum for phase, minimum in MIN_PHASE_SECONDS.items()):
         raise ValueError('Разминка должна занимать не меньше 3 минут, завершение — не меньше 2 минут.')
-    maximum=min(week['session_minutes'],week.get('hard_limits',{}).get('max_session_minutes',week['session_minutes']))
+    maximum = session_time_limit(week)
     if minutes>maximum:
         raise ValueError(f'Расчётное время с отдыхом и переходами {minutes} мин превышает лимит {maximum} мин.')
     prescription={'version':2,'focus':program.focus,'exercises':rows,'estimated_seconds':total,
@@ -189,6 +199,12 @@ def fit_program(program: ProgramContent,week: dict) -> dict:
     program = program.model_copy(deep=True)
     changes = []
     for entry in program.exercises:
+        exercise = BY_ID.get(entry.exercise_id)
+        if exercise:
+            field = {'reps': 'repetitions', 'time': 'work_seconds', 'distance': 'distance_m'}[exercise['mode']]
+            if getattr(entry, field) is not None:
+                for other in {'repetitions', 'work_seconds', 'distance_m'} - {field}:
+                    setattr(entry, other, None)
         if ('_stretch' in entry.exercise_id and entry.exercise_id in BY_ID
                 and (entry.work_seconds or 0) > STRETCH_HOLD_LIMIT_SECONDS):
             entry.work_seconds = STRETCH_HOLD_LIMIT_SECONDS
