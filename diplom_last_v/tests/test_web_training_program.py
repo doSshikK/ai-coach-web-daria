@@ -210,3 +210,38 @@ def test_two_goal_fields_round_trip_and_keep_old_goal_checks_until_edited(signed
         assert week['training_profile']['secondary_goals'] == []
     assert 'placeholder="Например: через 3 месяца сделать 5 подтягиваний без помощи"></textarea>' in coach.get(path).text
     assert coach.post(path + '/profile', data={**fields, 'primary_goal_text': ' ', 'goal_outcome': 'Через месяц'}).status_code == 422
+
+
+def test_training_places_save_as_multiple_choices_and_reach_the_plan(signed_in):
+    from app.core.exercise_catalog import eligible
+
+    coach, _, path, today = signed_in
+    complete_profile(coach, path)
+    assert 'name="places" value="home" checked' in coach.get(path).text
+    fields = dict(name='Тестовый спортсмен', sport='Фитнес', primary_goal='other',
+                  primary_goal_text='Развить общую силу', level='beginner', activity='fitness',
+                  places=['', 'gym', 'home', 'other'], place_description='Студия',
+                  equipment_description='Дома — гиря. В зале — стандартное оборудование.',
+                  limitations='Нет со слов спортсмена.')
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    with store.connection() as db:
+        person = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        week = store.snapshot(db, person, today)
+        profile = agent.model_context(week)['training_profile']
+        assert profile['places'] == ['gym', 'home', 'other']
+        assert profile['place_description'] == 'Студия'
+        assert {'hip_thrust', 'kb_deadlift'} <= {entry['id'] for entry in eligible(week['training_profile'])}
+    page = coach.get(path)
+    for place in ('gym', 'home', 'other'):
+        assert f'name="places" value="{place}" checked' in page.text
+    assert coach.post(path + '/profile', data={**fields, 'places': ['']}).status_code == 422
+    assert coach.post(path + '/profile', data={**fields, 'place_description': ''}).status_code == 422
+
+    fields.update(places=['', 'home', 'outdoors'], activity='running', equipment_description='')
+    assert coach.post(path + '/profile', data=fields).status_code == 200
+    with store.connection() as db:
+        person = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
+        profile = TrainingProfile.model_validate(person['training_profile'])
+        assert not profile.questions()
+        assert profile.place_description == ''
+        assert 'easy_run' in {entry['id'] for entry in eligible(profile.model_dump())}

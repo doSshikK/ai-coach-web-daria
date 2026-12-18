@@ -7,13 +7,23 @@
 <input type="hidden" name="primary_goal" value="other">
 <label>Основная цель<textarea name="primary_goal_text" rows="2" required maxlength="{{ primary_goal_length }}" placeholder="Например: освоить подтягивания">{{ main_goal }}</textarea></label>
 <label>Какой результат и к какому сроку<textarea name="goal_outcome" rows="2" maxlength="220" placeholder="Например: через 3 месяца сделать 5 подтягиваний без помощи">{{ goal_outcome }}</textarea></label>
-<div class="field-pair"><label>Уровень<select name="level" required><option value="">Выберите уровень</option>{% for key,label in training_levels.items() %}<option value="{{ key }}" {% if p.get('level')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-<label>Место занятий<select name="place" required><option value="">Выберите место</option>{% for key,label in training_places.items() %}<option value="{{ key }}" {% if p.get('place')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label></div>
-<label data-custom-field="place" {% if p.get('place')!='other' %}hidden{% endif %}>Где проходят занятия<input name="place_description" maxlength="160" placeholder="Например: студия, спортивная площадка" value="{{ p.get('place_description','') }}"></label>
+<label>Уровень<select name="level" required><option value="">Выберите уровень</option>{% for key,label in training_levels.items() %}<option value="{{ key }}" {% if p.get('level')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+{% set places = selected_places(p) %}
+<fieldset data-training-places>
+  <legend>Места занятий</legend>
+  <p class="help">Можно выбрать несколько.</p>
+  <input type="hidden" name="places" value="">
+  <div class="profile-choices">
+    {% for key, label in training_places.items() %}
+    <label class="checkbox"><input type="checkbox" name="places" value="{{ key }}" {% if key in places %}checked{% endif %}>{{ label }}</label>
+    {% endfor %}
+  </div>
+  <label data-other-place {% if 'other' not in places %}hidden{% endif %}>Другое место<input name="place_description" maxlength="160" placeholder="Например: студия, спортивная площадка" value="{{ p.get('place_description','') }}"></label>
+</fieldset>
 <label>Направление занятий<select name="activity">{% for key,label in training_activities.items() %}<option value="{{ key }}" {% if p.get('activity','fitness')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label data-custom-field="activity" {% if p.get('activity')!='other' %}hidden{% endif %}>Своё направление<input name="activity_description" maxlength="160" placeholder="Например: пилатес, общая подготовка к походам" value="{{ p.get('activity_description','') }}"></label>
 <label>Инвентарь и условия занятий <span class="help">необязательно</span><textarea name="equipment_description" rows="3" maxlength="800" placeholder="Например: дома — коврик, гиря 8 кг, резинки; или укажите особенности оборудования в зале">{% if p.get('equipment_description') %}{{ p.equipment_description }}{% else %}{% for key in p.get('equipment',[]) %}{{ training_equipment.get(key,key) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</textarea></label>
-<p class="help">Для стандартного тренажёрного зала достаточно выбрать место занятий. Дома перечислите то, что есть. Если инвентаря нет, оставьте поле пустым или напишите «без инвентаря». Особенности и отсутствующее оборудование укажите здесь же.</p>
+<p class="help">Если мест несколько, уточните, где какой инвентарь доступен. Например: «Дома — коврик и гиря. В зале — стандартное оборудование».</p>
 <label>Ограничения и жалобы<textarea name="limitations" rows="2" maxlength="800" required placeholder="Если ограничений нет, укажите: нет со слов спортсмена">{{ p.get('limitations','') }}</textarea></label>
 <fieldset><legend>Исключить из программы</legend><div class="profile-choices">{% for key,label in training_movements.items() %}<label class="checkbox"><input type="checkbox" name="excluded_movements" value="{{ key }}" {% if key in p.get('excluded_movements',[]) %}checked{% endif %}>{{ label }}</label>{% endfor %}</div></fieldset>
 <label>Исходные возможности<textarea name="baseline" rows="2" maxlength="800" placeholder="Например: знакомые упражнения, доступные рабочие веса, комфортная дистанция">{{ p.get('baseline','') }}</textarea></label>

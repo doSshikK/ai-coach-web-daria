@@ -26,7 +26,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.weekly import ModelUnavailable
 from app.core.coach_agent import build_report, verify_report_limits, DraftConstraintError
 from app.core.llm_settings import model_label
-from app.core.exercise_catalog import GOALS, LEVELS, PLACES, ACTIVITIES, EQUIPMENT, MOVEMENTS, CATALOG, BY_ID
+from app.core.exercise_catalog import GOALS, LEVELS, PLACES, ACTIVITIES, EQUIPMENT, MOVEMENTS, CATALOG, BY_ID, selected_places
 from app.core.training_profile import PRIMARY_GOAL_LENGTH, TrainingProfile, profile_goal_fields
 from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
 from app.webapp import product_store as store
@@ -102,7 +102,7 @@ app.mount("/static", StaticFiles(directory=HERE / "static" / "product"), name="p
 templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
 templates.env.globals.update(profile_goal_fields=profile_goal_fields,primary_goal_length=PRIMARY_GOAL_LENGTH,
-                            training_levels=LEVELS,training_places=PLACES,
+                            training_levels=LEVELS,training_places=PLACES,selected_places=selected_places,
                             training_activities=ACTIVITIES,training_equipment=EQUIPMENT,training_movements=MOVEMENTS,
                             exercise_catalog=CATALOG,exercise_by_id=BY_ID)
 templates.env.globals["asset_versions"] = {
@@ -261,7 +261,7 @@ class ProfileForm(TrainingProfile):
     min_rest_days: int = Field(default=0, ge=0, le=6)
 
     def profile_data(self, existing=None):
-        if not (self.primary_goal or self.level or self.place or self.limitations):
+        if not (self.primary_goal or self.level or self.place or self.places or self.limitations):
             return {}
         profile = {key: getattr(self, key) for key in TrainingProfile.model_fields}
         previous = existing.get('training_profile', {}) if existing else {}
@@ -286,6 +286,14 @@ class ProfileForm(TrainingProfile):
     def empty_limit(cls, value):
         return None if value == "" else value
 
+    @field_validator("places", mode="before")
+    @classmethod
+    def selected_place_values(cls, value):
+        # An empty option marks a submission from the checkbox group, even if none are checked.
+        if isinstance(value, list):
+            return [place for place in value if place != '']
+        return value
+
     @model_validator(mode="after")
     def compatible_limits(self):
         self.goal_outcome = self.goal_outcome or self.goal
@@ -293,8 +301,15 @@ class ProfileForm(TrainingProfile):
             raise ValueError('Опишите свою основную цель.')
         if self.activity=='other' and not self.activity_description:
             raise ValueError('Укажите направление занятий своими словами.')
-        if self.place=='other' and not self.place_description:
+        if self.places == []:
+            raise ValueError('Отметьте хотя бы одно место занятий.')
+        places = self.places if self.places is not None else [self.place]
+        if 'other' in places and not self.place_description:
             raise ValueError('Опишите место занятий.')
+        if self.places is not None:
+            self.place = ''
+            if 'other' not in places:
+                self.place_description = ''
         self.goal = self.goal_outcome or (
             self.primary_goal_text if self.primary_goal == 'other' else GOALS.get(self.primary_goal, '')
         )
@@ -498,7 +513,7 @@ async def invalid_form(request: Request, exc: RequestValidationError):
               "current_password": "Текущий пароль", "new_password": "Новый пароль",
               "confirm_password": "Повтор нового пароля", "primary_goal": "Основная цель",
               "secondary_goals": "Дополнительные цели", "level": "Уровень подготовки",
-              "place": "Место занятий", "equipment": "Оборудование", "limitations": "Ограничения",
+              "place": "Места занятий", "places": "Места занятий", "equipment": "Оборудование", "limitations": "Ограничения",
               "baseline": "Исходные возможности", "preferences": "Предпочтения",
               "primary_goal_text": "Основная цель", "goal_outcome": "Какой результат и к какому сроку",
               "additional_goals_text": "Другие задачи",

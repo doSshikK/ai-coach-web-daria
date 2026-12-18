@@ -16,6 +16,14 @@ MOVEMENTS = {'impact':'Прыжки и ударная нагрузка','knee_fl
 GYM_EQUIPMENT = {'dumbbells','barbell','bench','cables','machines','bike','treadmill'}
 
 
+def selected_places(profile):
+    places = profile.get('places')
+    if places is not None:
+        return places
+    place = profile.get('place')
+    return [place] if place else []
+
+
 def equipment_from_text(text, *, unavailable=False):
     """Recognize common equipment without discarding the trainer's full description."""
     import re
@@ -37,13 +45,17 @@ def equipment_from_text(text, *, unavailable=False):
 
 
 def available_equipment(profile):
-    notes=profile.get('equipment_description','')
-    if profile.get('place')=='gym' and not profile.get('equipment'):
-        if not notes:return GYM_EQUIPMENT.copy()
-        missing=set(equipment_from_text(notes,unavailable=True))
-        # A note about missing dumbbells does not remove every other gym machine.
-        if missing and 'только' not in notes.lower():return GYM_EQUIPMENT-missing
-    return set(profile.get('equipment',[])) | ({'pool'} if profile.get('place')=='pool' else set())
+    places = selected_places(profile)
+    equipment = set(profile.get('equipment', []))
+    notes = profile.get('equipment_description', '')
+    if 'gym' in places:
+        missing = set(equipment_from_text(notes, unavailable=True))
+        standard_gym = 'стандартное оборудование' in notes.casefold()
+        if standard_gym or (not equipment and (not notes or missing and 'только' not in notes.casefold())):
+            equipment.update(GYM_EQUIPMENT - missing)
+    if 'pool' in places:
+        equipment.add('pool')
+    return equipment
 
 
 def item(key, name, mode, targets, technique, equipment=(), activity='fitness', tags=(), sides=1, tempo=3):
@@ -97,8 +109,9 @@ BY_ID = {entry['id']:entry for entry in CATALOG}
 
 def eligible(profile):
     equipment = available_equipment(profile)
+    places = selected_places(profile)
     excluded = set(profile.get('excluded_movements', []))
     activity = profile.get('activity', 'fitness')
     return [e for e in CATALOG if set(e['equipment']) <= equipment and not excluded.intersection(e['tags'])
-            and not (e['id']=='easy_run' and profile.get('place')!='outdoors' and 'treadmill' not in equipment)
+            and not (e['id']=='easy_run' and 'outdoors' not in places and 'treadmill' not in equipment)
             and (e['activity'] in ('fitness', activity) or activity in ('fitness','other') and e['activity'] != 'swimming')]

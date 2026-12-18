@@ -2,10 +2,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
-from app.core.exercise_catalog import GOALS, EQUIPMENT, MOVEMENTS, equipment_from_text, available_equipment
+from app.core.exercise_catalog import (
+    GOALS, EQUIPMENT, MOVEMENTS, PLACES, equipment_from_text, available_equipment, selected_places,
+)
 
 
 PRIMARY_GOAL_LENGTH = 800
+Place = Literal['gym', 'home', 'outdoors', 'pool', 'other']
 
 
 def profile_goal_fields(athlete):
@@ -34,7 +37,8 @@ class TrainingProfile(BaseModel):
     secondary_goals: list[str] = Field(default_factory=list, max_length=3)
     additional_goals_text: str = Field(default='', max_length=400)
     level: Literal['','beginner','intermediate','advanced'] = ''
-    place: Literal['','gym','home','outdoors','pool','other'] = ''
+    place: Place | Literal[''] = ''
+    places: list[Place] | None = Field(default=None, max_length=len(PLACES))
     place_description: str = Field(default='', max_length=160)
     equipment: list[str] = Field(default_factory=list, max_length=20)
     equipment_description: str = Field(default='', max_length=800)
@@ -71,6 +75,8 @@ class TrainingProfile(BaseModel):
                 raise ValueError('Некорректный выбор в анкете.')
         if self.primary_goal in self.secondary_goals:
             raise ValueError('Основную цель не нужно повторять в дополнительных.')
+        if self.places is not None:
+            self.places = [place for place in PLACES if place in self.places]
         if self.primary_goal=='other' and not self.primary_goal_text:
             self.primary_goal_text=getattr(self,'goal','')
         if self.equipment_description:
@@ -88,22 +94,26 @@ class TrainingProfile(BaseModel):
 
     def questions(self):
         fields = {'primary_goal':'Укажите основную цель спортсмена.',
-                  'level':'Укажите уровень подготовки.', 'place':'Укажите место и доступное оборудование.',
+                  'level':'Укажите уровень подготовки.',
                   'limitations':'Укажите ограничения; если их нет, напишите об этом явно.'}
         missing = {key:question for key,question in fields.items() if not getattr(self,key)}
+        profile = self.model_dump()
+        places = selected_places(profile)
+        if not places:
+            missing['place'] = 'Отметьте хотя бы одно место занятий.'
         if self.primary_goal=='other' and not self.primary_goal_text:
             missing['primary_goal_text']='Опишите свою основную цель.'
         if self.activity=='other' and not self.activity_description:
             missing['activity_description']='Укажите направление занятий своими словами.'
-        if self.place=='other' and not self.place_description:
+        if 'other' in places and not self.place_description:
             missing['place_description']='Опишите, где проходят занятия.'
         if self.activity == 'swimming':
-            if self.place != 'pool':
+            if 'pool' not in places:
                 missing['place'] = 'Укажите место занятий и условия для работы с дистанцией.'
             if not self.pace_seconds or not self.continuous_distance_m:
                 missing['distance_baseline'] = 'В исходных показателях укажите время на известную дистанцию и дистанцию без остановки. Это нужно для расчёта объёма и длительности отрезков.'
-        if self.activity=='cycling' and 'bike' not in available_equipment(self.model_dump()):
+        if self.activity=='cycling' and 'bike' not in available_equipment(profile):
             missing['equipment']='Подтвердите доступный велосипед или велотренажёр.'
-        if self.activity=='running' and self.place!='outdoors' and 'treadmill' not in available_equipment(self.model_dump()):
+        if self.activity=='running' and 'outdoors' not in places and 'treadmill' not in available_equipment(profile):
             missing['equipment']='Для бега укажите уличную площадку или доступную беговую дорожку.'
         return missing

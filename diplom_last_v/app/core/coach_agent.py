@@ -15,7 +15,7 @@ from app.core.weekly import OLLAMA_CHAT_URL, ModelUnavailable
 from app.core.llm_settings import settings, model_label
 from app.core.groq_api import complete as groq_complete
 from app.core.groq_api import StructuredResponseError
-from app.core.exercise_catalog import GOALS, eligible, available_equipment
+from app.core.exercise_catalog import GOALS, eligible, available_equipment, selected_places
 from app.core.training_profile import TrainingProfile
 from app.core.training_program import DetailedSession, DetailedAdjustment, materialize, fit_program, verify_goal_coverage, validate_saved_prescription
 
@@ -172,6 +172,8 @@ def model_context(week: dict) -> dict:
     if week.get('training_profile'):
         profile=TrainingProfile.model_validate(week['training_profile']).model_dump()
         profile['equipment']=sorted(available_equipment(profile))
+        profile['places'] = selected_places(profile)
+        profile.pop('place', None)
         context['training_profile']={key:value for key,value in profile.items()
             if value not in (None,'',[]) and key not in ('swim_pace_seconds_100m','swim_continuous_m','pool_length_m')}
     weekdays = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
@@ -312,6 +314,7 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             'Вид активности — инструмент для цели, а не замена цели. Упражнения должны отражать все выбранные цели. '
             'Если primary_goal=other, основная цель — primary_goal_text; additional_goals_text содержит другие задачи своими словами. '
             'activity_description и place_description уточняют своё направление и место. equipment_description — полный список инвентаря и условия, обязательно учитывай его, включая отсутствие оборудования. '
+            'places — доступные места занятий. Если выбрано несколько, для каждого занятия укажи место в focus. Подбирай инвентарь именно для этого места и соблюдай указания тренера по дням. '
             'Для gym без уточнений доступно стандартное оборудование зала. Не требуй отмечать его повторно. '
             'Не подменяй нестандартную цель ближайшим пунктом списка. Если каталога или исходных возможностей недостаточно, задай конкретный вопрос тренеру вместо нерелевантной программы. '
             'Для роста ягодиц, спины или ног выбирай соответствующие силовые движения; для гибкости — конкретные упражнения на подвижность. '
@@ -376,7 +379,8 @@ async def review_method(week: dict, result: dict) -> MethodReview:
         "числовые ограничения или передачу тренеру. При противоречии запроси уточнение. "
         "Проверь вид спорта, оборудование, запрещённые упражнения и усилия, смысл названий, "
         "основную цель primary_goal_text и другие задачи additional_goals_text, если заданы; equipment_description содержит условия и отсутствие инвентаря. "
-        "состав всей недели, доступные дни, чередование и условные правила по журналу. "
+        "Проверь состав всей недели, доступные дни, чередование и условные правила по журналу. "
+        "Если выбрано несколько places, сверь указанное в focus место и инвентарь каждого предложенного занятия. "
         "Даты и дни недели бери из planning_calendar. Проверяй фактические даты, не верь словам summary. "
         "Если требуется техника + непрерывное + комбинированное занятие, два технических занятия "
         "без непрерывного не подходят. Если запрещены максимальные попытки, "
