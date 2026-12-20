@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from app.core import coach_agent as agent
 from app.core.training_profile import TrainingProfile
-from app.core.training_program import DetailedSession, ExerciseSet, materialize
+from app.core.training_program import DetailedSession, ExerciseSet
 from app.webapp import product, product_store as store
 from test_web_product import BrowserClient, signed_in
 
@@ -166,7 +166,7 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
     row = page.context['analyses'][0]
     result = row['payload']
     assert result['status'] == 'draft_ready' and len(result['draft_sessions']) == 3
-    assert result['duration_target'] == {'minutes': 90, 'near_target_minutes': 77}
+    assert result['duration_target'] == {'minutes': 90, 'near_target_minutes': 80}
     assert result['method_check']['status'] == 'manual' and set(result['health_review']['regions']) == {'плечевой пояс', 'спина'}
     assert result['goal_checked'] and result['source'] == 'catalogue' and generator.await_count == 2
     assert 'силовой цели' in generator.await_args_list[1].kwargs['revision']['issues'][0]
@@ -274,15 +274,17 @@ def test_v2_generation_keeps_coach_approval_and_rechecks_canonical_content(signe
     assert 'Ягодичный мост на полу' in response.text and '3 × 10 повт.' in response.text
     repeated=coach.post(path+'/analysis',data={'mode':'plan'})
     assert repeated.status_code==200 and 'Открыт готовый черновик' in repeated.text
-    assert agent.request_draft.await_count == 2  # Initial generation and one retry for duration.
+    assert agent.request_draft.await_count == 1
     assert 'Ягодичный мост на полу' not in athlete.get(path+'?tab=plan').text
     with store.connection() as db:
         record=db.execute('SELECT result FROM analyses WHERE id=1').fetchone()['result']
+        assert all(35 <= session['minutes'] <= 45 for session in record['draft_sessions'])
+        duration = record['draft_sessions'][0]['minutes']
         record['draft_sessions'][0]['minutes']=1
         db.execute('UPDATE analyses SET result=%s WHERE id=1',(Jsonb(record),))
     assert coach.post(path+'/analyses/1/review',data={'review':'approved'}).status_code==409
     with store.connection() as db:
-        record['draft_sessions'][0]['minutes']=materialize(draft.sessions[0],store.snapshot(db,db.execute('SELECT * FROM athletes WHERE id=1').fetchone(),today))['minutes']
+        record['draft_sessions'][0]['minutes']=duration
         db.execute('UPDATE analyses SET result=%s WHERE id=1',(Jsonb(record),))
     assert coach.post(path+'/analyses/1/review',data={'review':'approved'}).status_code==200
     assert '3 × 10 повт.' in athlete.get(path+'?tab=plan').text
@@ -631,7 +633,10 @@ def test_measurements_are_recorded_in_journal_and_used_with_coach_review(signed_
     assert week['measurement_history']['weight_kg'] == [
         {'date': str(previous), 'value': 64.5}, {'date': str(today), 'value': 64.5},
     ]
-    assert 'Талия · 73 см' in page.text and 'Талия · 75 см' in page.text
+    finding = page.context['analyses'][0]['payload']['measurement_findings']
+    waist = next(item for item in finding if item['metric'] == 'waist_cm')
+    assert waist['evidence'] == [{'date': str(previous), 'value': 75}, {'date': str(today), 'value': 73}]
+    assert 'Замеры из журнала' in page.text and f'<time datetime="{previous}">' in page.text
     assert 'Контроль корпуса' not in athlete.get(path + '?tab=plan').text
     analysis_id = page.context['analyses'][0]['id']
     assert athlete.post(path + '/measurements', data={'day': str(today), 'waist_cm': 72}).status_code == 200

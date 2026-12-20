@@ -49,7 +49,7 @@ def session_time_limit(week: dict) -> int:
 
 def duration_target(week: dict) -> dict:
     minutes = session_time_limit(week)
-    return {'minutes': minutes, 'near_target_minutes': math.ceil(minutes * 0.85)}
+    return {'minutes': minutes, 'near_target_minutes': max(1, minutes - 10)}
 
 
 class CustomExercise(BaseModel):
@@ -322,7 +322,102 @@ def materialize(program: ProgramContent, week: dict, *, allow_coach_exercise=Fal
     return dict(title=program.title,minutes=minutes,instructions=text,reason=program.reason,prescription=prescription)
 
 
-def fit_program(program: ProgramContent,week: dict) -> dict:
+def extend_program(program, week, elapsed, inventory):
+    profile = week['training_profile']
+    target = duration_target(week)
+    floor = (target['near_target_minutes'] - 1) * 60 + 1
+    limit = target['minutes'] * 60
+    if elapsed >= floor or week.get('health_review') or not inventory:
+        return []
+    compatible = {
+        place: equipment for place, equipment in inventory.items()
+        if all(place in exercise_places(work.definition(), inventory) for work in program.exercises)
+    }
+    if not compatible:
+        return []
+    changes = []
+    main = [work for work in program.exercises if work.phase == 'main']
+    strength = [work for work in main if work.repetitions is not None]
+    if not strength:
+        for work in main:
+            if elapsed >= floor:
+                break
+            exercise = work.definition()
+            if work.distance_m and work.sets < 6:
+                cost = seconds_for(work.model_copy(update={'sets': work.sets + 1}), profile) - seconds_for(work, profile)
+                added = min(6 - work.sets, (limit - elapsed) // cost, math.ceil((floor - elapsed) / cost))
+                if added:
+                    work.sets += added
+                    elapsed += added * cost
+                    changes.append(f"{exercise['name']} · добавлены отрезки с тем же отдыхом.")
+            elif work.work_seconds and exercise['activity'] in ('running', 'cycling'):
+                limit_per_block = 1200 if profile.get('level') == 'beginner' else 2400
+                if exercise['id'] == 'easy_walk':
+                    limit_per_block = 2400
+                added = min(limit_per_block - work.work_seconds, (floor - elapsed + work.sets - 1) // work.sets,
+                            (limit - elapsed) // work.sets)
+                if added > 0:
+                    work.work_seconds += added
+                    elapsed += added * work.sets
+                    changes.append(f"{exercise['name']} · скорректирована длительность рабочего блока.")
+        return changes
+
+    max_sets = 18 if profile.get('level') == 'beginner' else 27
+    used = {work.definition()['id'] for work in main}
+    targets = {profile.get('primary_goal'), *profile.get('secondary_goals', [])}
+    for work in strength:
+        targets.update(work.definition()['targets'])
+    catalogue = [
+        spec for spec in eligible(profile)
+        if spec['id'] not in used and spec['mode'] == 'reps' and targets.intersection(spec['targets'])
+        and exercise_places(spec, compatible)
+    ]
+    catalogue.sort(key=lambda spec: profile.get('primary_goal') not in spec['targets'])
+    for spec in catalogue:
+        remaining_sets = max_sets - sum(work.sets for work in strength)
+        if elapsed >= floor or len(program.exercises) >= 12 or remaining_sets < 2:
+            break
+        exercise = ExerciseSet(exercise_id=spec['id'], phase='main', sets=min(3, remaining_sets),
+                               repetitions=10, work_seconds=None, distance_m=None,
+                               rest_seconds=120 if spec['sides'] == 1 else 60,
+                               effort=min(5, max(work.effort for work in strength)))
+        cost = seconds_for(exercise, profile) + 45
+        places = exercise_places(spec, compatible)
+        if elapsed + cost <= limit:
+            program.exercises.insert(len(program.exercises) - sum(work.phase == 'cooldown' for work in program.exercises), exercise)
+            strength.append(exercise)
+            compatible = {place: compatible[place] for place in places}
+            elapsed += cost
+            changes.append(f"{spec['name']} · добавлен рабочий блок по цели занятия.")
+    if elapsed < floor and target['minutes'] >= 45:
+        for work in program.exercises:
+            if work.phase == 'main' or work.exercise_id not in TIMED_PREPARATION or not work.work_seconds or work.sets != 1:
+                continue
+            allotted = 540 if work.phase == 'warmup' else 360
+            extra = max(0, min(allotted - work.work_seconds, floor - elapsed, limit - elapsed))
+            if extra:
+                work.work_seconds += extra
+                elapsed += extra
+                changes.append(f"{PHASES[work.phase]} · уточнено время подготовки и восстановления.")
+    if elapsed < floor and target['minutes'] >= 45:
+        for work in strength:
+            if elapsed >= floor:
+                break
+            spec = work.definition()
+            breaks = work.sets - 1 + work.sets * (spec['sides'] - 1)
+            if not breaks or work.effort < 4:
+                continue
+            rest_limit = 150 if spec['sides'] == 1 and spec['equipment'] else 90
+            extra = max(0, min(rest_limit - work.rest_seconds, 30, (limit - elapsed) // breaks,
+                               (floor - elapsed + breaks - 1) // breaks))
+            if extra:
+                work.rest_seconds += extra
+                elapsed += extra * breaks
+                changes.append(f"{spec['name']} · уточнён отдых между рабочими подходами.")
+    return changes
+
+
+def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> dict:
     """Fit generated exercise durations to the product limits before review."""
     program = program.model_copy(deep=True)
     changes = []
@@ -384,6 +479,11 @@ def fit_program(program: ProgramContent,week: dict) -> dict:
     for _ in range(24):
         try:
             result=materialize(program,week)
+            if fill_duration:
+                additions = extend_program(program, week, result['prescription']['estimated_seconds'], inventory)
+                if additions:
+                    changes.extend(additions)
+                    result = materialize(program, week)
             if changes:
                 result['prescription']['time_adjustments']=changes
                 for row in result['prescription']['exercises']:

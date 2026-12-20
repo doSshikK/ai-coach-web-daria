@@ -170,7 +170,7 @@ async def test_groq_json_retry_uses_object_mode_and_validates_locally(monkeypatc
         '{"verdict":"passed","checks":[],"issues":[],"questions":[]}',
     ])
     monkeypatch.setattr(agent, 'groq_complete', call)
-    with pytest.raises(agent.ValidationError):
+    with pytest.raises(agent.StructuredResponseError):
         await agent.request_json(agent.MethodReview, [{'role': 'user', 'content': 'Пример'}])
     first, second = call.await_args_list
     assert first.args[2]['type'] == 'object'

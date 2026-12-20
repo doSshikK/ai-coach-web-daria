@@ -277,12 +277,12 @@ def test_generated_week_requires_review_and_is_applied_once(signed_in, monkeypat
     assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 200
     with store.connection() as db:
         sessions = db.execute("SELECT date, title, minutes FROM workouts WHERE athlete_id = 1 ORDER BY date").fetchall()
-        assert len(sessions) == 3 and all(row["minutes"] == 25 for row in sessions)
+        assert len(sessions) == 3 and all(35 <= row["minutes"] <= 45 for row in sessions)
     plan = athlete.get(f"{profile}?tab=plan").text
-    assert "Бег с ходьбой 1" in plan and "Основная часть · около 15 мин" in plan
+    assert "Бег с ходьбой 1" in plan and "Основная часть" in plan
     again = coach.post(f"{profile}/analysis", data={"mode": "plan"})
     assert "План на неделю уже существует" in again.text
-    assert model.await_count == 2  # A short first plan was retried before publication.
+    assert model.await_count == 1  # The fitter extends the structured draft before publication.
 
 
 def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signed_in, monkeypatch):

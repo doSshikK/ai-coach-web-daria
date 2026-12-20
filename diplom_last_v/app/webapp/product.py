@@ -35,7 +35,7 @@ from app.core.exercise_catalog import (
     exercise_exclusions, selected_places,
 )
 from app.core.training_profile import BODY_CIRCUMFERENCES, PRIMARY_GOAL_LENGTH, Circumference, TrainingProfile, profile_goal_fields
-from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
+from app.core.training_program import ExerciseResult, ProgramContent, duration_target, materialize, validate_saved_prescription
 from app.webapp import product_store as store
 from app.webapp.product_config import load_settings
 
@@ -1677,11 +1677,15 @@ async def run_analysis(
     usable_models = {configured_model, GROQ_BACKUP_MODELS.get(configured_model, configured_model)}
     previous_result = previous['result'] if previous else {}
     observations = report_kind == 'analysis' and not previous_result.get('draft_adjustments')
+    expected_duration = duration_target(week) if report_kind == 'plan' else None
     if (previous and previous['review']=='pending' and previous['snapshot_hash']==snapshot_hash
             and previous['created_at']>=int(time.time())-300
             and previous['result'].get('status')=='draft_ready'
             and previous['result'].get('kind')==report_kind
-            and (report_kind != 'plan' or previous['result'].get('duration_target'))
+            and (report_kind != 'analysis' or not week.get('measurement_history') or previous_result.get('measurement_findings'))
+            and (not expected_duration or (previous_result.get('duration_target') == expected_duration
+                 and all(item['minutes'] >= expected_duration['near_target_minutes']
+                         for item in previous_result.get('draft_sessions', []))))
             and bool(previous['result'].get('single_workout')) == (mode == 'single')
             and previous['result'].get('model') in usable_models
             and previous['result'].get('request_notes','')==request_notes

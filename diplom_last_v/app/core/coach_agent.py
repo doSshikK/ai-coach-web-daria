@@ -22,6 +22,7 @@ from app.core.exercise_catalog import (
     exercise_exclusions, exercise_places, location_label, selected_places, weekly_places,
 )
 from app.core.training_profile import TrainingProfile
+from app.core.measurement_review import measurement_findings, review_adjustment
 from app.core.training_program import (
     DetailedAdjustment, DetailedSession, duration_target, fit_program, materialize,
     saved_exercise_definition, session_time_limit, validate_saved_prescription, verify_goal_coverage,
@@ -269,7 +270,7 @@ class DetailedWeekPlan(StrictModel):
 class DetailedAssessment(StrictModel):
     needs_review: bool
     summary: Text
-    signals: list[Observation] = Field(min_length=1,max_length=5)
+    signals: list[Observation] = Field(max_length=5)
     questions: list[Short] = Field(max_length=5)
     adjustments: list[DetailedAdjustment] = Field(max_length=7)
 
@@ -373,7 +374,10 @@ async def request_json(schema, messages: list, *, max_tokens: int = 5000):
             "content": "Ответ не прошёл проверку JSON-схемы. Верни компактный JSON. "
                        "Соблюдай обязательные поля и ограничения длины. Текст пиши по-русски.",
         }
-        return await request_json_once(schema, [*messages, retry], max_tokens=max_tokens, fallback=True)
+        try:
+            return await request_json_once(schema, [*messages, retry], max_tokens=max_tokens, fallback=True)
+        except ValidationError as error:
+            raise StructuredResponseError("ИИ повторно вернул ответ, который не соответствует формату.") from error
 
 
 def can_adjust_plan(week: dict) -> bool:
@@ -585,6 +589,16 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             'в пределах времени, ограничений и методики. Не меняй нагрузку лишь из-за одного замера. '
             'Домыслы о мышечной массе, жировой ткани, диагнозах и рекомендации по диете недопустимы.'
         )
+    if week.get("measurement_findings"):
+        instructions += (
+            ' measurement_findings — проверенные сравнения с датами конкретных замеров. '
+            'Замеры будут показаны отдельно. В signals указывай только данные тренировок и самочувствия '
+            'и даты соответствующих записей. Не приписывай замер дате тренировки и не пересказывай цифры '
+            'замеров в свободном тексте. Свяжи в reason предлагаемую правку с выявленным изменением и журналом. '
+            'Если есть будущая тренировка и подтверждённое плато при выполнении с запасом либо '
+            'подтверждённое резкое изменение вместе с ростом усилия, предложи одну конкретную правку для тренера. '
+            'При резком изменении также предложи перепроверить замеры. Не назначай нагрузку по одному измерению.'
+        )
     context = model_context(week)
     if mode == "plan":
         context['duration_target'] = duration_target(week)
@@ -631,7 +645,7 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
     messages=[{"role":"system","content":instructions},
               {"role":"user","content":json.dumps(context,ensure_ascii=False,separators=(',',':'))}]
     count = week["sessions_per_week"] if mode == "plan" else min(7,len(week["current_plan"]))
-    tokens = 5000 if settings().provider == "groq" else max(2600, 700 + 450 * count)
+    tokens = 5000 if settings().provider == "groq" and not week.get("measurement_findings") else max(2600, 700 + 450 * count)
     return await request_json(schema, messages, max_tokens=tokens)
 
 
@@ -678,9 +692,9 @@ async def review_method(week: dict, result: dict) -> MethodReview:
         "без непрерывного не подходят. Если запрещены максимальные попытки, "
         "название 'Техника максимального веса' противоречит умеренным упражнениям. "
         "Велотренажёр нельзя называть бегом. При росте усталости выполни требуемое методикой сокращение. "
-        "Сверь выводы и причины с исходными записями: не допускай выдуманных показателей, "
+        "Сверь выводы и причины с исходными записями. Не допускай выдуманных показателей или причин симптомов. "
         "При выводах по весу и обхватам проверь даты, величину изменения, цель и достаточность измерений. "
-        "причин симптомов и заявлений, что план безопасен или не приведёт к травме. "
+        "Не допускай заявлений, что план безопасен или не приведёт к травме. "
         "Не придумывай дополнительных спортивных требований и не оценивай медицинскую безопасность. "
         "verdict=passed только если нет явных противоречий: issues=[] и questions=[]. "
         "verdict=revise, если видишь нарушение: issues содержат конкретное условие и нарушение "
@@ -712,10 +726,16 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
         {"date": item["date"], "metric": key, "value": item["value"]}
         for key, entries in week.get("measurement_history", {}).items() for item in entries
     ]
-    records = week["training_log"] + week["wellbeing_log"] + measurements
+    separate = bool(week.get("measurement_findings"))
+    records = week["training_log"] + week["wellbeing_log"] + ([] if separate else measurements)
     allowed_dates = {record["date"] for record in records}
+    measured_dates = {entry['date'] for entry in measurements}
     for signal in draft.signals:
-        if not {day.isoformat() for day in signal.dates} <= allowed_dates:
+        dates = {day.isoformat() for day in signal.dates}
+        if separate and (dates - allowed_dates and dates <= allowed_dates | measured_dates
+                         or re.search(r'обхват|окружност|тали[яию]|масса тела|(?:вес|б[её]дра)\s+(?:тела|\d)', signal.observation, re.I)):
+            continue
+        if not dates <= allowed_dates:
             raise DraftConstraintError("Модель сослалась на отсутствующую запись журнала.")
         result["signals"].append({
             "observation": signal.observation,
@@ -737,7 +757,7 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
         days = planning_dates(week)
         for item in sorted(draft.sessions, key=lambda entry: entry.day_offset):
             try:
-                fields=fit_program(item,week) if isinstance(item,DetailedSession) else item.workout_fields()
+                fields=fit_program(item,week,fill_duration=True) if isinstance(item,DetailedSession) else item.workout_fields()
             except ValueError as error:
                 raise DraftConstraintError(str(error)) from error
             if not isinstance(item,DetailedSession):
@@ -928,7 +948,35 @@ def duration_revision(result: dict, draft: DetailedWeekPlan) -> dict:
             'previous_draft': draft.model_dump(mode='json')}
 
 
+async def analyze_measurements(week, findings):
+    week = {**week, 'measurement_findings': findings}
+    result = {
+        'kind': 'analysis', 'athlete_id': week['athlete_id'], 'source': 'rules',
+        'signals': [], 'draft_sessions': [], 'draft_adjustments': [], 'questions': [], 'missing_fields': [],
+    }
+    try:
+        outcome = await model_report(week, 'analysis')
+    except ModelUnavailable:
+        outcome = handoff(deepcopy(result), 'draft_ready', 'Замеры сопоставлены по записям журнала.',
+                          'Просмотрите сравнение и проверьте ближайшее занятие.')
+    if outcome['status'] == 'draft_ready' and not outcome['draft_adjustments'] and can_adjust_plan(week) and not assess_health(week):
+        try:
+            adjustment = review_adjustment(week, findings)
+            if adjustment:
+                draft = DetailedAssessment(needs_review=False, summary=outcome['summary'], questions=[],
+                                           signals=[], adjustments=[adjustment])
+                fallback = validated_report(week, draft, "analysis", result)
+                outcome['draft_adjustments'] = fallback['draft_adjustments']
+                outcome['method_check'] = {**manual_method_check(), 'source': 'measurement_review'}
+        except (ValueError, KeyError) as error:
+            logger.info('Kept measurement findings without a catalogue adjustment: %s', type(error).__name__)
+    outcome['measurement_findings'] = findings
+    return outcome
+
+
 async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis") -> dict:
+    if mode == 'analysis' and week.get('measurement_history'):
+        return await analyze_measurements(week, measurement_findings(week['measurement_history']))
     if mode == 'plan' and week.get('training_profile'):
         health = assess_health(week)
         if health:
@@ -940,8 +988,11 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
         if not can_reserve:
             raise
     else:
-        if not (can_reserve and result['status'] == 'needs_input' and result['source'] != 'rules'
-                and 'method_check' not in result):
+        short = result.get('duration_target') and duration_shortfall(result)
+        if short and not can_reserve:
+            return duration_handoff(result)
+        if not (can_reserve and (short or result['status'] == 'needs_input' and result['source'] != 'rules'
+                               and 'method_check' not in result)):
             return result
     result = {'kind': 'plan', 'athlete_id': week['athlete_id'], 'signals': [],
               'draft_adjustments': [], 'draft_sessions': [], 'questions': [], 'missing_fields': []}
@@ -952,6 +1003,8 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
         draft._provider_used = 'catalogue'
         result = validated_report(week, draft, 'plan', deepcopy(result))
         result.pop('model', None)
+        if duration_shortfall(result):
+            return duration_handoff(result)
         result['method_check'] = manual_method_check()
         return result
     except (ValueError, KeyError) as error:
@@ -959,6 +1012,17 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
         result.update(source='rules', questions=['Проверьте доступный инвентарь, исключения и длительность занятия.'])
         return handoff(result, 'review_required', 'Не удалось подобрать занятия под условия анкеты.',
                        'Проверьте условия или соберите занятие вручную.')
+
+
+def duration_handoff(result):
+    duration = result['duration_target']
+    minutes = ', '.join(str(session['minutes']) for session in result['draft_sessions'])
+    result['draft_sessions'] = []
+    result['questions'] = [f"По текущим условиям получилось {minutes} мин. Запрошенный диапазон "
+                           f"{duration['near_target_minutes']}–{duration['minutes']} мин. "
+                           "Скорректируйте длительность или условия занятия."]
+    return handoff(result, 'needs_input', 'Не удалось подобрать занятие на заданное время.',
+                   'Уточните длительность или доступный инвентарь.')
 
 
 async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
@@ -1021,7 +1085,10 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
     best_timed_plan = None
     pending_method = None
     try:
-        async with asyncio.timeout(65 if mode == 'plan' and week.get('training_profile') and reserve_allowed(week) else 180):
+        timeout = 65 if mode == 'plan' and week.get('training_profile') and reserve_allowed(week) else 180
+        if week.get('measurement_findings'):
+            timeout = 75
+        async with asyncio.timeout(timeout):
             revision = None
             for attempt in range(2):
                 draft = await request_draft(week, mode, **({"revision": revision} if revision else {}))
@@ -1050,12 +1117,13 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
                     return candidate
                 if mode == "analysis" and not can_adjust_plan(week):
                     return candidate
-                pending_method = candidate if mode == 'plan' and 'training_profile' in week else None
+                pending_method = candidate if (mode == 'plan' and 'training_profile' in week
+                                               or week.get('measurement_findings') and candidate['draft_adjustments']) else None
                 try:
                     review = await review_method(week, candidate)
                 except GroqRateLimited:
                     raise
-                except ModelUnavailable as error:
+                except (ModelUnavailable, ValueError) as error:
                     raise ModelUnavailable(f"Не удалось завершить проверку методики. {error} Черновик не сохранён.") from error
                 pending_method = None
                 candidate["method_check"] = {
@@ -1085,6 +1153,8 @@ async def model_report(week: dict, mode: Literal["analysis", "plan"]) -> dict:
     except StructuredResponseError as error:
         if best_timed_plan:
             return best_timed_plan
+        if pending_method:
+            return require_coach_method_check(pending_method)
         raise ModelUnavailable("ИИ не вернул корректный черновик. Повторите попытку.") from error
     except TimeoutError as error:
         if best_timed_plan:

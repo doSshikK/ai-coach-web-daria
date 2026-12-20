@@ -69,13 +69,13 @@ def test_reserve_scales_full_body_plan_toward_ninety_minutes(detailed_week):
     detailed_week['session_minutes'] = 90
     detailed_week['hard_limits']['max_session_minutes'] = 90
     target = duration_target(detailed_week)
-    assert target == {'minutes': 90, 'near_target_minutes': 77}
+    assert target == {'minutes': 90, 'near_target_minutes': 80}
     session = reserve_sessions(detailed_week, (1,))[0]
-    workout = materialize(session, detailed_week)
+    workout = fit_program(session, detailed_week, fill_duration=True)
     assert target['near_target_minutes'] <= workout['minutes'] <= target['minutes']
     assert all(row['work_seconds'] <= 540 for row in workout['prescription']['exercises'] if row['work_seconds'])
     detailed_week['hard_limits']['max_session_minutes'] = 35
-    assert duration_target(detailed_week) == {'minutes': 35, 'near_target_minutes': 30}
+    assert duration_target(detailed_week) == {'minutes': 35, 'near_target_minutes': 25}
     short = materialize(reserve_sessions(detailed_week, (1,))[0], detailed_week)
     assert short['minutes'] <= 35
 
@@ -85,6 +85,34 @@ def test_reserve_keeps_an_anchor_and_varies_accessories(detailed_week):
     main = [[entry.exercise_id for entry in session.exercises if entry.phase == 'main'] for session in (a, b)]
     assert main[0][0] == main[1][0] == 'glute_bridge'
     assert main[0][1:] != main[1][1:]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('state', 'values', 'rpe'), [
+    ('plateau', (75, 75, 75), (4, 4)),
+    ('rapid', (75, 79, 79), (4, 7)),
+])
+async def test_invalid_model_response_keeps_exact_measurements_and_draft(detailed_week, concrete, monkeypatch, state, values, rpe):
+    workout = materialize(concrete, detailed_week)
+    detailed_week['current_plan'] = [{**workout, 'session_id': 3, 'date': '2026-12-19'}]
+    days = ('2026-11-19', '2026-12-10', '2026-12-17') if state == 'plateau' else ('2026-12-11', '2026-12-15', '2026-12-17')
+    detailed_week['measurement_history'] = {'waist_cm': [
+        {'date': day, 'value': value} for day, value in zip(days, values)
+    ]}
+    detailed_week['training_log'] = [
+        {'date': day, 'rpe': effort, 'status': 'Выполнено', 'notes': ''}
+        for day, effort in zip(('2026-12-12', '2026-12-16'), rpe)
+    ]
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=agent.StructuredResponseError('Неверный формат')))
+    result = await agent.build_report(detailed_week, 'analysis')
+    assert result['status'] == 'draft_ready' and result['method_check']['status'] == 'manual'
+    assert result['measurement_findings'][0]['state'] == state
+    expected_dates = [days[0], days[-1]] if state == 'plateau' else list(days)
+    assert [row['date'] for row in result['measurement_findings'][0]['evidence']] == expected_dates
+    update = result['draft_adjustments'][0]
+    assert update['session_id'] == 3 and update['minutes'] <= workout['minutes']
+    working = update['prescription']['exercises'][1]
+    assert working['repetitions'] == 11 if state == 'plateau' else working['effort'] == 4
 
 
 @pytest.mark.parametrize(('activity', 'place', 'main', 'phases'), [
