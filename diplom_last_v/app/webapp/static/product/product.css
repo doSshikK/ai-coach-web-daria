@@ -349,6 +349,12 @@ fieldset .help { margin-top: 8px; }
 .journal-layout, .analysis-results { display: grid; gap: 17px; }
 .section-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .analysis-grid { grid-template-columns: minmax(250px, .87fr) minmax(0, 1.45fr); }
+.ai-plan-workspace { margin-bottom: 18px; }
+.workout-date-calendar { width: min(100%, 22rem); margin-block: 10px; }
+.workout-date-calendar .calendar-controls { justify-content: space-between; }
+.workout-date-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
+.workout-date-grid button { min-width:0; padding:6px 0; justify-content:center; }
+.workout-date-grid button[aria-pressed="true"] { outline:2px solid currentColor; outline-offset:-2px; }
 .action-panel { background: #f0f5ff; border-color: #dce7fe; }
 .action-panel form { margin-top: 14px; }
 .ai-links, .analysis-buttons { display: flex; flex-wrap: wrap; gap: 8px 14px; }
@@ -1119,6 +1125,8 @@ main.welcome-frame { width:min(1200px,calc(100% - 64px)); padding-top:28px; padd
 .program-editor-row>label:nth-child(2) {grid-column:span 3;}
 .program-editor-row input,.program-editor-row select {min-width:0;}
 .program-editor-row>button {align-self:end;}
+.program-custom-exercise {grid-column:1/-1;min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;}
+.program-custom-exercise[hidden] {display:none;}
 .exercise-result-row {margin-block:16px;padding:14px;border:1px solid var(--line);border-radius:12px;}
 .exercise-result-row>small {display:block;color:var(--muted);margin:8px 0;}
 .exercise-progress {margin-top:20px;padding:24px;}

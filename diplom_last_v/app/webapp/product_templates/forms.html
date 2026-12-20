@@ -62,7 +62,7 @@
   <summary>Расписание и заметки тренера</summary>
   <div class="field-pair athlete-measurements">
     <label>Занятий в неделю<input type="number" name="sessions_per_week" min="1" max="7" required value="{{ athlete.sessions_per_week if athlete else 3 }}"></label>
-    <label>Целевая длительность занятия, мин<input type="number" name="session_minutes" min="1" max="600" required value="{{ [athlete.session_minutes, athlete.ai_session_limit or athlete.session_minutes]|min if athlete else 45 }}"></label>
+    <label>Длительность по умолчанию, мин<input type="number" name="session_minutes" min="1" max="600" required value="{{ [athlete.session_minutes, athlete.ai_session_limit or athlete.session_minutes]|min if athlete else 45 }}"></label>
     <label>Полных дней отдыха<input name="min_rest_days" type="number" min="0" max="6" value="{{ athlete.min_rest_days if athlete else 0 }}" required></label>
   </div>
   <label>Указания к плану<textarea name="coach_method" rows="2" maxlength="2400" placeholder="Доступные дни: понедельник, среда, пятница">{{ athlete.coach_method if athlete else '' }}</textarea></label>

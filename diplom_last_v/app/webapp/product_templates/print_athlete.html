@@ -31,7 +31,7 @@
       <h3>{{ item.date|day }} · {{ item.title }} · {{ item.status }}{% if item.rpe is not none %} · усилие {{ item.rpe }}/10{% endif %}</h3>
       {% if item.notes %}<p class="record-note">{{ item.notes }}</p>{% endif %}
       {% for entry in item.exercise_results %}
-      <p class="record-note">{{ exercise_by_id.get(entry.exercise_id, {}).get('name', entry.exercise_id) }} · {{ entry.completed_sets }} подх.{% if entry.repetitions is not none %} × {{ entry.repetitions }} повт.{% endif %}{% if entry.weight_kg is not none %} · {{ entry.weight_kg }} кг{% endif %}{% if entry.distance_m is not none %} · {{ entry.distance_m }} м{% endif %}{% if entry.work_seconds is not none %} · {{ entry.work_seconds }} сек{% endif %}</p>
+      <p class="record-note">{{ entry.get('name') or exercise_by_id.get(entry.exercise_id, {}).get('name', entry.exercise_id) }} · {{ entry.completed_sets }} подх.{% if entry.repetitions is not none %} × {{ entry.repetitions }} повт.{% endif %}{% if entry.weight_kg is not none %} · {{ entry.weight_kg }} кг{% endif %}{% if entry.distance_m is not none %} · {{ entry.distance_m }} м{% endif %}{% if entry.work_seconds is not none %} · {{ entry.work_seconds }} сек{% endif %}</p>
       {% endfor %}
     </article>
     {% else %}<p>Отчётов пока нет.</p>{% endfor %}

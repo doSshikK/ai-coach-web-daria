@@ -1,19 +1,45 @@
 """Exercise-level prescriptions, deterministic time/volume checks and readable output."""
 from collections import Counter
+import hashlib
 import math
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing import Annotated
 
-from app.core.exercise_catalog import BY_ID, eligible
+from app.core.exercise_catalog import (
+    ACTIVITIES, BY_ID, EQUIPMENT, GOALS, MOVEMENTS, PLACE_MARKER, eligible,
+    equipment_by_place, equipment_from_text, exercise_places, item, location_label, normalize_exclusion, weekly_places,
+)
 
 PHASES = {'warmup':'Разминка','main':'Основная часть','cooldown':'Завершение'}
 STRETCH_HOLD_LIMIT_SECONDS = 60
 MIN_PHASE_SECONDS = {'warmup': 180, 'cooldown': 120}
-TIMED_PREPARATION = {'easy_walk', 'relax', 'march', 'shoulder_warmup'}
+GENERIC_PHASE_EXERCISES = {'easy_walk', 'relax', 'march'}
+PHASE_CHOICES = {
+    'running': (('run_mobility', 'treadmill_easy'), ('ankle_reset', 'treadmill_easy')),
+    'treadmill': (('run_mobility', 'treadmill_easy'), ('treadmill_easy', 'ankle_reset')),
+    'cycling': (('easy_pedal', 'cycling', 'lower_mobility'), ('easy_pedal', 'cycling', 'ankle_reset')),
+    'lower': (('lower_mobility', 'run_mobility'), ('hip_reset', 'ankle_reset')),
+    'mixed': (('joint_warmup', 'lower_mobility', 'shoulder_warmup'), ('hip_reset', 'upper_reset')),
+    'upper': (('shoulder_warmup',), ('upper_reset',)),
+}
+TIMED_PREPARATION = GENERIC_PHASE_EXERCISES | {key for phases in PHASE_CHOICES.values() for keys in phases for key in keys}
 Short = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=160)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=100)]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+CATALOG_NAMES = {normalize_exclusion(entry['name']): entry for entry in BY_ID.values()}
+MOVEMENT_NAMES = {
+    'impact': r'прыж|прыга|б[её]рпи|бег',
+    'knee_flexion': r'присед|выпад',
+    'overhead': r'над головой|вертикальн\w* жим|жим\w* (?:стоя|вверх|сверху)|армейск\w* жим',
+    'hip_hinge': r'станов\w* тяг|румынск\w* тяг|наклон\w* с (?:весом|отягощени\w*)',
+}
+HEALTH_TRIGGER_TAGS = {
+    'Вертикальные жимы и нагрузка над головой': 'overhead',
+    'Становые тяги и наклоны с отягощением': 'hip_hinge',
+}
 
 
 def session_time_limit(week: dict) -> int:
@@ -26,6 +52,46 @@ def duration_target(week: dict) -> dict:
     return {'minutes': minutes, 'near_target_minutes': math.ceil(minutes * 0.85)}
 
 
+class CustomExercise(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: Title
+    technique: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+    mode: Literal['reps', 'time', 'distance']
+    equipment: list[Literal[*EQUIPMENT]] = Field(max_length=5)
+    activity: Literal[*ACTIVITIES]
+    targets: list[Literal[*GOALS, 'core']] = Field(max_length=5)
+    movement_tags: list[Literal[*MOVEMENTS]] = Field(max_length=len(MOVEMENTS))
+    movement_pattern: Literal['legs', 'pull', 'push', 'other']
+    unilateral: bool
+
+    def definition(self) -> dict:
+        normalized = normalize_exclusion(self.name)
+        if not normalized.strip():
+            raise ValueError('Укажите название упражнения.')
+        if normalized in CATALOG_NAMES:
+            return CATALOG_NAMES[normalized]
+        tags = set(self.movement_tags)
+        tags.update(tag for tag, pattern in MOVEMENT_NAMES.items()
+                    if re.search(r'\b(?:' + pattern + ')', self.name, re.IGNORECASE))
+        equipment = set(self.equipment).union(equipment_from_name(self.name))
+        if self.activity == 'swimming':
+            equipment.add('pool')
+        identifier = hashlib.sha256(f'{normalized}:{self.mode}'.encode()).hexdigest()[:24]
+        return {
+            **item(f'custom_{identifier}', self.name, self.mode, self.targets, self.technique,
+                   sorted(equipment), self.activity, sorted(tags), sides=2 if self.unilateral else 1),
+            'movement_pattern': self.movement_pattern,
+        }
+
+
+def equipment_from_name(name: str) -> list[str]:
+    # A missing equipment selection must not turn a named implement into bodyweight work.
+    equipment = set(equipment_from_text(name))
+    if re.search(r'\b(?:в|на) тренаж[её]р\w*', name, re.IGNORECASE) and 'bike' not in equipment:
+        equipment.add('machines')
+    return sorted(equipment)
+
+
 class ExerciseSet(BaseModel):
     model_config = ConfigDict(extra='forbid')
     exercise_id: str
@@ -36,6 +102,26 @@ class ExerciseSet(BaseModel):
     distance_m: int | None = Field(ge=25,le=10000)
     rest_seconds: int = Field(ge=0,le=300)
     effort: int = Field(ge=1,le=7)
+    custom_exercise: CustomExercise | None = None
+
+    def definition(self) -> dict:
+        return exercise_definition(self.exercise_id, self.custom_exercise)
+
+
+def exercise_definition(exercise_id: str, custom: CustomExercise | None) -> dict:
+    if custom:
+        definition = custom.definition()
+        if exercise_id not in ('custom', definition['id']):
+            raise ValueError('Дополнительное упражнение должно иметь собственное название и определение.')
+        return definition
+    if exercise_id not in BY_ID:
+        raise ValueError('Упражнение отсутствует в каталоге. Укажите его название и параметры.')
+    return BY_ID[exercise_id]
+
+
+def saved_exercise_definition(entry: dict) -> dict:
+    custom = entry.get('custom_exercise')
+    return exercise_definition(entry['exercise_id'], CustomExercise.model_validate(custom) if custom else None)
 
 
 class ProgramContent(BaseModel):
@@ -43,7 +129,7 @@ class ProgramContent(BaseModel):
     title: Title
     focus: Short
     exercises: list[ExerciseSet] = Field(min_length=3,max_length=12)
-    reason: Short
+    reason: Reason
 
 
 class DetailedSession(ProgramContent):
@@ -52,6 +138,33 @@ class DetailedSession(ProgramContent):
 
 class DetailedAdjustment(ProgramContent):
     session_id: int = Field(ge=1)
+
+
+def phase_exercise(phase, main, allowed, seconds, *, generic=True, treadmill=False):
+    activities = {spec['activity'] for spec in main}
+    if 'swimming' in activities:
+        return None
+    targets = {target for spec in main for target in spec['targets']}
+    if 'cycling' in activities:
+        focus = 'cycling'
+    elif 'running' in activities:
+        focus = 'treadmill' if treadmill or any('treadmill' in spec['equipment'] for spec in main) else 'running'
+    elif targets.intersection({'glutes', 'legs', 'core'}):
+        upper = any('back' in spec['targets'] and not {'glutes', 'legs'}.intersection(spec['targets'])
+                    or spec.get('movement_pattern') in ('push', 'pull') for spec in main)
+        focus = 'mixed' if upper else 'lower'
+    else:
+        focus = 'upper'
+    index = 0 if phase == 'warmup' else 1
+    options = PHASE_CHOICES[focus][index]
+    if generic:
+        options += (('march', 'easy_walk', 'shoulder_warmup') if index == 0 else
+                    ('relax', 'easy_walk', 'shoulder_warmup'))
+    key = next((key for key in options if key in allowed), None)
+    if key is None:
+        return None
+    return ExerciseSet(exercise_id=key, phase=phase, sets=1, repetitions=None,
+                       work_seconds=max(10, min(seconds, 3600)), distance_m=None, rest_seconds=0, effort=2)
 
 
 class ExerciseResult(BaseModel):
@@ -65,9 +178,7 @@ class ExerciseResult(BaseModel):
 
 
 def seconds_for(entry: ExerciseSet, profile: dict) -> int:
-    spec = BY_ID.get(entry.exercise_id)
-    if spec is None:
-        raise ValueError('Упражнение отсутствует в каталоге.')
+    spec = entry.definition()
     mode = spec['mode']
     fields = {'reps':entry.repetitions,'time':entry.work_seconds,'distance':entry.distance_m}
     if fields[mode] is None or any(value is not None for key,value in fields.items() if key != mode):
@@ -75,7 +186,7 @@ def seconds_for(entry: ExerciseSet, profile: dict) -> int:
     if mode == 'reps':
         work = entry.repetitions * spec['seconds_per_rep'] * spec['sides']
     elif mode == 'time':
-        if '_stretch' in entry.exercise_id and entry.work_seconds > STRETCH_HOLD_LIMIT_SECONDS:
+        if stretching(spec) and entry.work_seconds > STRETCH_HOLD_LIMIT_SECONDS:
             raise ValueError(f'Одно удержание растяжки не должно превышать {STRETCH_HOLD_LIMIT_SECONDS} секунд.')
         work = entry.work_seconds * spec['sides']
     else:
@@ -94,25 +205,32 @@ def seconds_for(entry: ExerciseSet, profile: dict) -> int:
     return entry.sets*work + rests*entry.rest_seconds
 
 
-def volume(entry):
-    spec = BY_ID[entry.exercise_id]
+def stretching(spec):
+    return '_stretch' in spec['id'] or (
+        spec['id'].startswith('custom_') and 'flexibility' in spec['targets']
+        and spec['mode'] == 'time' and re.search(r'\b(?:растяжк|вытяжени)', spec['name'], re.IGNORECASE)
+    )
+
+
+def volume(entry, spec):
     amount = f'{entry.repetitions} повт.' if spec['mode']=='reps' else f'{entry.work_seconds} сек' if spec['mode']=='time' else f'{entry.distance_m} м'
     return f'{entry.sets} × {amount}' + (' на каждую сторону' if spec['sides']==2 else '')
 
 
-def progression(week, entry):
+def progression(week, entry, spec=None):
     """No invented weights or automatic weekly increase from aggregate RPE alone."""
     if week.get('health_review'):
         return {'ready': False, 'evidence_dates': [],
                 'next_step': 'Следующую нагрузку определяет тренер после проверки самочувствия.'}
     comparable=[]
     weights=[]
-    weighted=bool(set(BY_ID[entry.exercise_id]['equipment']) & {'dumbbells','barbell','machines','cables','kettlebell'})
+    spec = spec or entry.definition()
+    weighted=bool(set(spec['equipment']) & {'dumbbells','barbell','machines','cables','kettlebell'})
     for log in week.get('training_log',[]):
         if log['status']!='Выполнено' or log.get('rpe') is None or log['rpe']>6:
             continue
         for result in log.get('exercise_results',[]):
-            if result.get('exercise_id')==entry.exercise_id and result.get('completed_sets',0)>=entry.sets:
+            if result.get('exercise_id')==spec['id'] and result.get('completed_sets',0)>=entry.sets:
                 key = 'repetitions' if entry.repetitions else 'distance_m' if entry.distance_m else 'work_seconds'
                 if (result.get(key) or 0) >= (getattr(entry,key) or 0) and (not weighted or result.get('weight_kg') is not None):
                     comparable.append(log['date'])
@@ -123,7 +241,7 @@ def progression(week, entry):
     continuous=profile.get('continuous_distance_m') or profile.get('swim_continuous_m',0)
     next_step = ('Добавить 1 повтор в подходе; вес пока сохранить.' if entry.repetitions and entry.repetitions<15 else
                  'Согласовать с тренером минимальную ступень веса; число подходов сохранить.' if entry.repetitions and weighted else
-                 'Согласовать с тренером следующий вариант упражнения; автоматически объём не повышать.' if entry.repetitions or '_stretch' in entry.exercise_id else
+                 'Согласовать с тренером следующий вариант упражнения; автоматически объём не повышать.' if entry.repetitions or stretching(spec) else
                  f"После двух успешных сопоставимых занятий добавить {step} м только к одному отрезку, если хватает времени." if entry.distance_m else
                  'После двух успешных сопоставимых занятий добавить 30 секунд только к одному рабочему интервалу, если хватает времени.')
     if entry.distance_m and entry.distance_m+step>continuous:
@@ -133,12 +251,19 @@ def progression(week, entry):
     return dict(ready=ready,evidence_dates=sorted(set(comparable))[-2:],next_step=next_step)
 
 
-def materialize(program: ProgramContent, week: dict) -> dict:
+def materialize(program: ProgramContent, week: dict, *, allow_coach_exercise=False) -> dict:
     profile=week.get('training_profile',{})
-    allowed={e['id'] for e in eligible(profile)}
+    definitions = [entry.definition() for entry in program.exercises]
+    allowed = {e['id'] for e in eligible(profile, definitions)}
     review = week.get('health_review')
     if review:
-        allowed.intersection_update(review['exercise_ids'])
+        review_ids = set(review['exercise_ids'])
+        if allow_coach_exercise:
+            blocked = {HEALTH_TRIGGER_TAGS[trigger] for trigger in review.get('triggers', [])
+                       if trigger in HEALTH_TRIGGER_TAGS}
+            review_ids.update(spec['id'] for spec in definitions
+                              if spec['id'].startswith('custom_') and not blocked.intersection(spec['tags']))
+        allowed.intersection_update(review_ids)
         if review['hold'] or any(entry.effort > review['max_effort'] or entry.sets > review['max_sets'] for entry in program.exercises):
             raise ValueError('Объём или усилие превышает ограничения этого черновика для проверки тренером.')
     phases=Counter(e.phase for e in program.exercises)
@@ -148,14 +273,13 @@ def materialize(program: ProgramContent, week: dict) -> dict:
     if order!=sorted(order):
         raise ValueError('Сначала разминка, затем основная часть и завершение.')
     seen=set(); strength_sets=0; phase_seconds=Counter(); rows=[]
-    for index,entry in enumerate(program.exercises):
-        if entry.exercise_id not in allowed:
-            raise ValueError('Упражнение недоступно по оборудованию или исключённым движениям.')
-        key=(entry.phase,entry.exercise_id)
+    for index,(entry,spec) in enumerate(zip(program.exercises, definitions)):
+        if spec['id'] not in allowed:
+            raise ValueError(f"{spec['name']}: упражнение недоступно по оборудованию или исключённым движениям.")
+        key=(entry.phase,spec['id'])
         if key in seen:
             raise ValueError('Повтор одного упражнения внутри этапа нужно объединить в подходы.')
         seen.add(key)
-        spec=BY_ID[entry.exercise_id]
         if entry.phase=='main' and profile.get('activity') in ('swimming','running','cycling') and spec['activity']!=profile['activity']:
             raise ValueError('Основная часть должна соответствовать выбранному виду подготовки.')
         if spec['mode']=='reps' and entry.phase=='main':
@@ -168,9 +292,13 @@ def materialize(program: ProgramContent, week: dict) -> dict:
         # A visible transition allowance is counted, not hidden padding in a text block.
         transition=45 if index else 0
         phase_seconds[entry.phase]+=seconds+transition
-        rows.append({**entry.model_dump(),'name':spec['name'],'technique':spec['technique'],
-                     'volume':volume(entry),'estimated_seconds':seconds,'transition_seconds':transition,
-                     'targets':spec['targets'],'progression':progression(week,entry) if entry.phase=='main' else None})
+        row = {**entry.model_dump(exclude={'custom_exercise'}), 'exercise_id':spec['id'],
+               'name':spec['name'],'technique':spec['technique'],
+               'volume':volume(entry,spec),'estimated_seconds':seconds,'transition_seconds':transition,
+               'targets':spec['targets'],'progression':progression(week,entry,spec) if entry.phase=='main' else None}
+        if spec['id'].startswith('custom_'):
+            row['custom_exercise'] = entry.custom_exercise.model_dump()
+        rows.append(row)
     if profile.get('level')=='beginner' and strength_sets>18:
         raise ValueError('Для начинающего черновик превышает ограничение продукта: 18 рабочих силовых подходов за занятие.')
     total=sum(phase_seconds.values()); minutes=math.ceil(total/60)
@@ -198,37 +326,68 @@ def fit_program(program: ProgramContent,week: dict) -> dict:
     """Fit generated exercise durations to the product limits before review."""
     program = program.model_copy(deep=True)
     changes = []
+    reduced_main_volume = False
     for entry in program.exercises:
-        exercise = BY_ID.get(entry.exercise_id)
-        if exercise:
-            field = {'reps': 'repetitions', 'time': 'work_seconds', 'distance': 'distance_m'}[exercise['mode']]
-            if getattr(entry, field) is not None:
-                for other in {'repetitions', 'work_seconds', 'distance_m'} - {field}:
-                    setattr(entry, other, None)
-        if ('_stretch' in entry.exercise_id and entry.exercise_id in BY_ID
-                and (entry.work_seconds or 0) > STRETCH_HOLD_LIMIT_SECONDS):
+        exercise = entry.definition()
+        if exercise['id'].startswith('custom_') and not exercise['technique']:
+            raise ValueError(f"{exercise['name']}: укажите технику дополнительного упражнения.")
+        field = {'reps': 'repetitions', 'time': 'work_seconds', 'distance': 'distance_m'}[exercise['mode']]
+        if getattr(entry, field) is not None:
+            for other in {'repetitions', 'work_seconds', 'distance_m'} - {field}:
+                setattr(entry, other, None)
+        if stretching(exercise) and (entry.work_seconds or 0) > STRETCH_HOLD_LIMIT_SECONDS:
             entry.work_seconds = STRETCH_HOLD_LIMIT_SECONDS
-            changes.append(f"{BY_ID[entry.exercise_id]['name']} · удержание сокращено до {entry.work_seconds} сек.")
+            reduced_main_volume |= entry.phase == 'main'
+            changes.append(f"{exercise['name']} · удержание сокращено до {entry.work_seconds} сек.")
+    profile = week['training_profile']
+    allowed = TIMED_PREPARATION.intersection(spec['id'] for spec in eligible(profile))
     if week.get('health_review'):
-        profile = week['training_profile']
-        allowed = TIMED_PREPARATION.intersection(week['health_review']['exercise_ids'])
-        for phase, minimum in MIN_PHASE_SECONDS.items():
-            blocks = [(index, entry) for index, entry in enumerate(program.exercises) if entry.phase == phase]
-            adjustment = next((entry for _, entry in blocks if entry.exercise_id in allowed and entry.work_seconds), None)
-            if adjustment is None:
+        allowed.intersection_update(week['health_review']['exercise_ids'])
+    main = [entry.definition() for entry in program.exercises if entry.phase == 'main']
+    inventory = equipment_by_place(profile)
+    declared = PLACE_MARKER.match(program.focus)
+    places = [place for place in weekly_places(profile, week.get('request_notes', ''))
+              if (not declared or location_label(declared[1]) == place)
+              and all(place in exercise_places(spec, inventory) for spec in main)]
+    if places:
+        inventory = {place: inventory[place] for place in places}
+        allowed = {key for key in allowed if exercise_places(BY_ID[key], inventory)}
+    treadmill = bool(places) and all('treadmill' in inventory[place] for place in places)
+    for phase, minimum in MIN_PHASE_SECONDS.items():
+        blocks = [(index, entry) for index, entry in enumerate(program.exercises) if entry.phase == phase]
+        measured = sum(seconds_for(entry, profile) + (45 if index else 0) for index, entry in blocks)
+        if blocks and main and all(entry.exercise_id in GENERIC_PHASE_EXERCISES for _, entry in blocks):
+            transition = 45 if blocks[0][0] else 0
+            contextual = phase_exercise(phase, main, allowed, max(measured, minimum) - transition,
+                                        generic=False, treadmill=treadmill)
+            if contextual:
+                program.exercises[blocks[0][0]:blocks[-1][0] + 1] = [contextual]
+                changes.append(f"{PHASES[phase]} · {contextual.definition()['name']} по основной части.")
                 continue
-            measured = sum(seconds_for(entry, profile) + (45 if index else 0) for index, entry in blocks)
-            if measured < minimum:
-                repetitions = adjustment.sets * BY_ID[adjustment.exercise_id]['sides']
-                adjustment.work_seconds += math.ceil((minimum - measured) / repetitions)
-                changes.append(f'{PHASES[phase]} · расчётное время доведено до {minimum // 60} мин.')
+        if measured >= minimum:
+            continue
+        adjustment = next((entry for _, entry in blocks if entry.exercise_id in allowed and entry.work_seconds), None)
+        if adjustment is not None:
+            repetitions = adjustment.sets * BY_ID[adjustment.exercise_id]['sides']
+            adjustment.work_seconds += math.ceil((minimum - measured) / repetitions)
+        elif blocks and len(program.exercises) < 12:
+            addition = phase_exercise(
+                phase, main, allowed - {entry.exercise_id for _, entry in blocks},
+                minimum - measured - 45, treadmill=treadmill,
+            )
+            if not addition:
+                continue
+            program.exercises.insert(blocks[-1][0] + 1, addition)
+        else:
+            continue
+        changes.append(f'{PHASES[phase]} · расчётное время доведено до {minimum // 60} мин.')
     for _ in range(24):
         try:
             result=materialize(program,week)
             if changes:
                 result['prescription']['time_adjustments']=changes
                 for row in result['prescription']['exercises']:
-                    if row['progression'] and not week.get('health_review'):
+                    if reduced_main_volume and row['progression'] and not week.get('health_review'):
                         row['progression']={'ready':False,'evidence_dates':[],
                             'next_step':'Повторить объём, уменьшенный под лимит времени. Повышение — только после сопоставимых отчётов и нового расчёта длительности.'}
             return result
@@ -239,7 +398,8 @@ def fit_program(program: ProgramContent,week: dict) -> dict:
             if not candidates:raise
             selected=max(candidates,key=lambda e:seconds_for(e,week['training_profile']))
             selected.sets-=1
-            changes.append(f"{BY_ID[selected.exercise_id]['name']}: уменьшено до {selected.sets} подходов/отрезков для лимита времени.")
+            reduced_main_volume = True
+            changes.append(f"{selected.definition()['name']}: уменьшено до {selected.sets} подходов/отрезков для лимита времени.")
     raise ValueError('Не удалось разместить программу в доступное время без потери структуры.')
 
 
@@ -256,16 +416,20 @@ def verify_goal_coverage(week, sessions):
     if any(g not in targets for g in goals if g and g not in ('other','fat_loss')):
         raise ValueError('В упражнениях недели не отражены все выбранные цели.')
     if 'whole_body' in goals or profile.get('primary_goal') in ('muscle_gain','fat_loss'):
-        ids={e['exercise_id'] for s in sessions for e in s['prescription']['exercises'] if e['phase']=='main'}
-        groups=[{'glute_bridge','hip_thrust','db_rdl','box_squat','goblet_squat','reverse_lunge','kb_deadlift','kb_goblet_squat'},
-                {'cable_row','band_row','db_row','lat_pulldown','bird_dog','supported_pullup','suspension_row'},
-                {'wall_pushup','incline_pushup','db_press'}]
-        if any(not ids.intersection(group) for group in groups):
+        main = [e for s in sessions for e in s['prescription']['exercises'] if e['phase'] == 'main']
+        ids = {e['exercise_id'] for e in main}
+        patterns = {e.get('custom_exercise', {}).get('movement_pattern') for e in main}
+        groups = {
+            'legs': {'glute_bridge','hip_thrust','db_rdl','box_squat','goblet_squat','reverse_lunge','kb_deadlift','kb_goblet_squat','chair_squat','step_up'},
+            'pull': {'cable_row','band_row','db_row','lat_pulldown','bird_dog','supported_pullup','suspension_row','chest_supported_row'},
+            'push': {'wall_pushup','incline_pushup','db_press','db_floor_press','pushup'},
+        }
+        if any(group not in patterns and not ids.intersection(keys) for group, keys in groups.items()):
             raise ValueError('Для подготовки всего тела в неделе нужны движения для ног/таза, спины и жимовые движения.')
 
 
 def validate_saved_prescription(value, week):
     raw={key:value[key] for key in ('title','focus','exercises','reason')}
-    raw['exercises']=[{key:row[key] for key in ExerciseSet.model_fields} for row in raw['exercises']]
+    raw['exercises'] = [{key: row[key] for key in ExerciseSet.model_fields if key in row} for row in raw['exercises']]
     program=ProgramContent.model_validate(raw)
-    return materialize(program,week)
+    return materialize(program,week,allow_coach_exercise=True)

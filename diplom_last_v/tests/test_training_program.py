@@ -4,9 +4,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core import coach_agent as agent
+from app.core.coach_agent import review_method
 from app.core.reserve_plan import reserve_sessions
 from app.core.training_profile import TrainingProfile
-from app.core.training_program import ExerciseSet, ProgramContent, duration_target, materialize, fit_program, verify_goal_coverage
+from app.core.training_program import (
+    CustomExercise, ExerciseSet, ProgramContent, duration_target, fit_program, materialize,
+    validate_saved_prescription, verify_goal_coverage,
+)
 
 
 def entry(key, phase, sets=1, reps=None, seconds=None, meters=None, rest=0, effort=3):
@@ -74,6 +78,47 @@ def test_reserve_scales_full_body_plan_toward_ninety_minutes(detailed_week):
     assert duration_target(detailed_week) == {'minutes': 35, 'near_target_minutes': 30}
     short = materialize(reserve_sessions(detailed_week, (1,))[0], detailed_week)
     assert short['minutes'] <= 35
+
+
+def test_reserve_keeps_an_anchor_and_varies_accessories(detailed_week):
+    a, b = reserve_sessions(detailed_week, (1, 3))
+    main = [[entry.exercise_id for entry in session.exercises if entry.phase == 'main'] for session in (a, b)]
+    assert main[0][0] == main[1][0] == 'glute_bridge'
+    assert main[0][1:] != main[1][1:]
+
+
+@pytest.mark.parametrize(('activity', 'place', 'main', 'phases'), [
+    ('running', 'gym', 'treadmill_run', ('run_mobility', 'treadmill_easy')),
+    ('running', 'outdoors', 'easy_run', ('run_mobility', 'ankle_reset')),
+    ('cycling', 'gym', 'cycling', ('easy_pedal', 'easy_pedal')),
+    ('fitness', 'home', 'glute_bridge', ('lower_mobility', 'hip_reset')),
+])
+def test_generated_phases_follow_working_exercises(detailed_week, concrete, activity, place, main, phases):
+    profile = detailed_week['training_profile']
+    profile.update(activity=activity, place=place)
+    if activity != 'fitness':
+        concrete.exercises[1] = entry(main, 'main', seconds=900, effort=4)
+    prescription = fit_program(concrete, detailed_week)['prescription']
+    assert (prescription['exercises'][0]['exercise_id'], prescription['exercises'][-1]['exercise_id']) == phases
+    assert prescription['estimated_seconds'] <= detailed_week['session_minutes'] * 60
+
+
+@pytest.mark.asyncio
+async def test_valid_generated_plan_survives_method_reviewer_outage(detailed_week, concrete, monkeypatch):
+    detailed_week['sessions_per_week'] = 1
+    detailed_week['session_minutes'] = 10
+    draft = agent.DetailedWeekPlan(
+        needs_review=False, summary='Черновик занятия', questions=[], signals=[],
+        sessions=[agent.DetailedSession(day_offset=1, **concrete.model_dump())],
+    )
+    draft._provider_used = 'groq'
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(return_value=draft))
+    monkeypatch.setattr(agent, 'review_method', AsyncMock(side_effect=agent.ModelUnavailable('Сервис недоступен.')))
+    report = await agent.build_report(detailed_week, 'plan')
+    assert report['status'] == 'draft_ready' and report['source'] == 'groq'
+    assert report['draft_sessions'][0]['title'] == concrete.title
+    assert report['method_check']['status'] == 'manual'
+    assert report['method_check']['source'] == 'unavailable'
 
 
 def test_swim_distance_rest_and_known_pace_determine_time(detailed_week):
@@ -227,8 +272,20 @@ async def test_custom_profile_fields_reach_generation_and_method_review(detailed
     import json
     detailed_week['training_profile']=TrainingProfile(primary_goal='other',primary_goal_text='Подготовка к походу.',
         additional_goals_text='Увереннее держать равновесие.',activity='other',activity_description='ОФП для походов',
-        place='gym',level='beginner',limitations='Нет.',equipment_description='Гиря, резинки.').model_dump()
-    called=AsyncMock(return_value=None);monkeypatch.setattr(agent,'request_json',called)
+        place='gym',level='beginner',limitations='Нет.',equipment_description='Гиря, резинки.',
+        height_cm=170,weight_kg=64,preferences='Нравятся подъёмы на тумбу.',baseline='Десять подъёмов без веса.').model_dump()
+    detailed_week['request_notes'] = 'На этой неделе больше равновесия.'
+    detailed_week['coach_method'] = 'Использую подъём на тумбу для подготовки к походу.'
+    concrete.exercises[1].exercise_id = 'custom'
+    concrete.exercises[1].custom_exercise = CustomExercise(
+        name='Подъём на тумбу', technique='Ставьте всю стопу на устойчивую опору.', mode='reps',
+        equipment=['bench'], activity='fitness', targets=['legs', 'glutes'], movement_tags=['knee_flexion'],
+        movement_pattern='legs', unilateral=True,
+    )
+    result = fit_program(concrete, detailed_week)
+    detailed_week['previous_plan'] = [{**result, 'date': '2026-11-10'}]
+    called=AsyncMock(return_value=agent.MethodReview(verdict='passed', checks=['Цель'], issues=[], questions=[]))
+    monkeypatch.setattr(agent,'request_json',called)
     await agent.request_draft(detailed_week,'plan')
     messages=called.await_args.args[1]
     context=json.loads(messages[1]['content'])
@@ -237,10 +294,25 @@ async def test_custom_profile_fields_reach_generation_and_method_review(detailed
     assert context['training_profile']['equipment_description']=='Гиря, резинки.'
     assert 'kettlebell' in context['training_profile']['equipment']
     assert 'dumbbells' in context['training_profile']['equipment']
-    result=materialize(concrete,detailed_week)
-    await agent.review_method(detailed_week,dict(summary='Подготовка',signals=[],draft_sessions=[result],draft_adjustments=[]))
+    assert context['training_profile']['height_cm'] == 170 and context['training_profile']['weight_kg'] == 64
+    assert context['training_profile']['preferences'] == 'Нравятся подъёмы на тумбу.'
+    assert context['training_profile']['baseline'] == 'Десять подъёмов без веса.'
+    assert context['request_notes'] == detailed_week['request_notes'] and context['coach_method'] == detailed_week['coach_method']
+    assert context['previous_plan'][0]['exercises'][1]['custom_exercise']['name'] == 'Подъём на тумбу'
+    assert 'чередуй акценты дней' in messages[0]['content']
+    await review_method(detailed_week,dict(summary='Подготовка',signals=[],draft_sessions=[result],draft_adjustments=[]))
     review_context=json.loads(called.await_args.args[1][1]['content'])
     assert review_context['training_profile']['primary_goal_text']=='Подготовка к походу.'
+    assert any('Подъём на тумбу' in row for row in review_context['exercise_definitions']['rows'])
+    prescription = result['prescription']
+    rebuilt = validate_saved_prescription({**prescription, 'title': concrete.title, 'reason': concrete.reason}, detailed_week)
+    assert rebuilt['prescription'] == {key: value for key, value in prescription.items() if key != 'time_adjustments'}
+    assert agent.session_place(detailed_week['training_profile'], prescription, '') == 'gym'
+    with pytest.raises(ValueError, match='оборудованию'):
+        fit_program(concrete, {**detailed_week, 'training_profile': {**detailed_week['training_profile'], 'place': 'home'}})
+    with pytest.raises(ValueError, match='исключённым'):
+        fit_program(concrete, {**detailed_week, 'training_profile': {**detailed_week['training_profile'],
+                    'excluded_exercises': 'Подъём на тумбу'}})
 
 
 @pytest.mark.asyncio
@@ -275,7 +347,9 @@ async def test_profile_complaint_and_impossible_explicit_schedule_return_explana
 def test_generated_stretch_is_shortened_before_review(detailed_week, concrete):
     concrete.exercises[-1] = entry('glute_stretch', 'cooldown', seconds=120)
     value = fit_program(concrete, detailed_week)
-    assert value['prescription']['exercises'][-1]['work_seconds'] == 60
+    stretch = next(row for row in value['prescription']['exercises'] if row['exercise_id'] == 'glute_stretch')
+    assert stretch['work_seconds'] == 60
+    assert value['prescription']['phase_minutes']['cooldown'] >= 2
     assert value['prescription']['time_adjustments']
     assert concrete.exercises[-1].work_seconds == 120
 

@@ -34,7 +34,7 @@ from app.core.exercise_catalog import (
     ACTIVITIES, BY_ID, CATALOG, EQUIPMENT, EXCLUSION_TEXT_LENGTH, GOALS, LEVELS, PLACES,
     exercise_exclusions, selected_places,
 )
-from app.core.training_profile import BODY_CIRCUMFERENCES, PRIMARY_GOAL_LENGTH, TrainingProfile, profile_goal_fields
+from app.core.training_profile import BODY_CIRCUMFERENCES, PRIMARY_GOAL_LENGTH, Circumference, TrainingProfile, profile_goal_fields
 from app.core.training_program import ExerciseResult, ProgramContent, materialize, validate_saved_prescription
 from app.webapp import product_store as store
 from app.webapp.product_config import load_settings
@@ -75,8 +75,11 @@ NOTICES = {
     "workout_report": "Отчёт о тренировке сохранён.",
     "workout_report_exists": "Отчёт об этой тренировке уже сохранён.",
     "checkin": "Самочувствие сохранено.",
+    "measurements": "Замеры сохранены.",
     "analysis": "Анализ сохранён. Проверьте результат.",
+    "ai_plan": "Результат сохранён. Проверьте его перед отправкой спортсмену.",
     "analysis_cached": "Открыт готовый черновик по этим данным. Проверьте и утвердите его либо измените условия запроса.",
+    "report_cached": "Открыт сохранённый анализ по этим записям.",
     "existing_log": "Отчёт уже существует. Открыто редактирование; прежние данные пока сохранены.",
     "approved": "Решение подтверждено. Спортсмен видит актуальный план.",
     "declined": "Предложение отклонено.",
@@ -122,9 +125,10 @@ templates = Jinja2Templates(directory=str(HERE / "product_templates"))
 templates.env.globals["coach_model"] = model_label
 templates.env.globals.update(profile_goal_fields=profile_goal_fields,primary_goal_length=PRIMARY_GOAL_LENGTH,
                             training_levels=LEVELS,training_places=PLACES,selected_places=selected_places,
-                            training_equipment=EQUIPMENT, exercise_exclusions=exercise_exclusions,
+                            training_equipment=EQUIPMENT, training_activities=ACTIVITIES, exercise_exclusions=exercise_exclusions,
                             exclusion_text_length=EXCLUSION_TEXT_LENGTH,
                             body_circumferences=BODY_CIRCUMFERENCES,
+                            measurement_labels=store.MEASUREMENT_LABELS,
                             exercise_catalog=CATALOG,exercise_by_id=BY_ID)
 templates.env.globals["asset_versions"] = {
     filename: hashlib.sha256((HERE / "static" / "product" / filename).read_bytes()).hexdigest()[:12]
@@ -167,6 +171,7 @@ def greeting_name(full_name: str) -> str:
 def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: date) -> dict:
     data = row["result"]
     fresh = row["snapshot_hash"] == latest_hash
+    has_changes = bool(data.get('draft_sessions') or data.get('draft_adjustments'))
     reason = title = message = ""
     if row["review"] == "pending":
         if not is_latest:
@@ -182,7 +187,7 @@ def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: d
         elif data['status'] == 'draft_ready' and data.get('health_review') and not data.get('goal_checked'):
             reason, title = 'method', 'Нужно пересобрать черновик'
             message = 'Обновите черновик, чтобы проверить основную часть по цели спортсмена.'
-        elif data["status"] == "draft_ready" and data.get("method_check", {}).get("status") not in ('passed', 'manual'):
+        elif has_changes and data["status"] == "draft_ready" and data.get("method_check", {}).get("status") not in ('passed', 'manual'):
             reason, title = "method", "Нужна проверка методики"
             message = "Повторите разбор: этому черновику нужна дополнительная проверка методики перед утверждением."
         elif data.get("kind") == "plan" and data["status"] == "needs_input" and (
@@ -191,7 +196,7 @@ def analysis_presentation(row: dict, latest_hash: str, is_latest: bool, today: d
             reason, title = "plan_requirements", "Условия составления плана обновились"
             message = "Первый черновик можно составить по анкете. Запустите составление плана снова."
     return {**dict(row), "payload": data, "fresh": fresh, "is_latest": is_latest,
-            "can_approve": row["review"] == "pending" and data["status"] == "draft_ready" and not reason,
+            "can_approve": has_changes and row["review"] == "pending" and data["status"] == "draft_ready" and not reason,
             "blocked_reason": reason, "blocked_title": title, "blocked_message": message,
             "refresh_mode": "single" if data.get("single_workout") else "plan" if data.get("kind") == "plan" else "analysis"}
 
@@ -451,6 +456,24 @@ class CheckinForm(WellbeingDetails):
     day: date
     fatigue: Rating
     sleep_quality: Rating
+
+
+class MeasurementForm(BaseModel):
+    day: date
+    weight_kg: float | None = Field(default=None, ge=30, le=250, allow_inf_nan=False)
+    chest_cm: Circumference | None = None
+    waist_cm: Circumference | None = None
+    hips_cm: Circumference | None = None
+    upper_arm_cm: Circumference | None = None
+    thigh_cm: Circumference | None = None
+    calf_cm: Circumference | None = None
+
+    @field_validator(*store.MEASUREMENT_LABELS, mode="before")
+    @classmethod
+    def decimal_measurement(cls, value):
+        if isinstance(value, str):
+            return value.replace(",", ".") if value.strip() else None
+        return value
 
 
 def digest(value: str) -> str:
@@ -933,6 +956,19 @@ def update_intake(athlete_id: int, form: Annotated[AthleteIntakeForm, Form()], d
     return redirect(profile_url(athlete_id, "intake"), "intake")
 
 
+@app.post("/athletes/{athlete_id}/measurements")
+def add_measurements(athlete_id: int, form: Annotated[MeasurementForm, Form()], db: DB, account: Account):
+    require(account, "athlete")
+    check_log_date(form.day)
+    metrics = form.model_dump(exclude={"day"}, exclude_none=True)
+    if not metrics:
+        raise HTTPException(422, "Введите хотя бы один замер.")
+    with store.write(db, athlete_id):
+        athlete = athlete_for(db, account, athlete_id)
+        store.save_measurements(db, athlete, form.day, metrics)
+    return redirect(profile_url(athlete_id, "journal") + "#measurements", "measurements")
+
+
 @app.get('/exercises')
 def exercises_page(request: Request, account: Account):
     require(account,'coach')
@@ -1004,7 +1040,7 @@ def athlete_page(
     today = store.today()
     context = {"account": account, "athlete": athlete, "coach": coach, "tab": tab, "tabs": TABS,
                "today": today.isoformat(), "history_start": (today - timedelta(days=30)).isoformat()}
-    if tab in ("overview", "analysis"):
+    if tab == "overview" or (tab == "plan" and coach):
         profile = TrainingProfile.model_validate(athlete["training_profile"])
         context["intake_ready"] = not profile.questions()
     if tab == "overview":
@@ -1019,7 +1055,7 @@ def athlete_page(
         progress_values={}
         for report in reports:
             for entry in report.get('exercise_results',[]):
-                if entry['exercise_id'] in BY_ID and entry['completed_sets'] > 0:
+                if entry['completed_sets'] > 0 and (entry['exercise_id'] in BY_ID or entry.get('name')):
                     progress_values.setdefault(entry['exercise_id'],[]).append({**entry,'date':report['date'],'rpe':report['rpe']})
         context['exercise_progress'] = []
         for key, rows in progress_values.items():
@@ -1028,7 +1064,8 @@ def athlete_page(
                 maximum = max((row.get(field) or 0 for row in rows), default=0)
                 if maximum:
                     best[unit] = maximum
-            context['exercise_progress'].append(dict(name=BY_ID[key]['name'], latest=rows[0],
+            name = BY_ID[key]['name'] if key in BY_ID else rows[0]['name']
+            context['exercise_progress'].append(dict(name=name, latest=rows[0],
                                                      previous=rows[1] if len(rows) > 1 else None, best=best))
         monday = today - timedelta(days=today.weekday())
         scheduled = store.training_week(db, athlete_id, monday)
@@ -1072,6 +1109,7 @@ def athlete_page(
     elif tab == "journal":
         args = (athlete_id, context["history_start"], today.isoformat())
         context["journal"], context["checkins"] = store.journal_entries(db, athlete_id, today)
+        context["measurement_progress"] = store.measurement_progress(db, athlete)
         context["recent_plan"] = db.execute(
             """SELECT * FROM workouts WHERE athlete_id = %s AND date BETWEEN %s AND %s
                AND publication_state IN ('legacy','sent') ORDER BY date DESC, id DESC""", args,
@@ -1096,14 +1134,16 @@ def athlete_page(
             selected_log=selected_log, submission_key=secrets.token_urlsafe(24), checkin_day=selected_day.isoformat(),
             current_checkin=next((item for item in context["checkins"] if item["date"] == selected_day.isoformat()), None),
         )
-    elif tab == "analysis":
+    if coach and tab in ("plan", "analysis"):
         context["week"] = store.snapshot(db, athlete, today)
+        context["last_plannable"] = (today + timedelta(days=366)).isoformat()
         context["analyses"] = [
-            analysis_presentation(row, store.fingerprint(store.report_week(context["week"], athlete, row['result'])),
+            analysis_presentation(row, store.fingerprint(store.report_week(db, context["week"], athlete, row['result'])),
                                   index == 0, today)
             for index, row in enumerate(db.execute(
                 """SELECT id, result, created_at, review, snapshot_hash FROM analyses
-                   WHERE athlete_id = %s ORDER BY id DESC LIMIT 20""", (athlete_id,),
+                   WHERE athlete_id = %s AND COALESCE(result->>'kind', 'analysis') = %s
+                   ORDER BY id DESC LIMIT 20""", (athlete_id, tab),
             ))
         ]
     status = 503 if getattr(request.state, "analysis_retry", None) else 200
@@ -1130,7 +1170,7 @@ def journal_csv_rows(base: tuple, results: list, type_index: int) -> list:
     for result in results:
         detail=list(base)
         detail[type_index]='Упражнение'
-        name=BY_ID.get(result['exercise_id'],{}).get('name',result['exercise_id'])
+        name=BY_ID.get(result['exercise_id'],{}).get('name') or result.get('name') or result['exercise_id']
         facts=[result.get(key) for key in ('completed_sets','repetitions','weight_kg','distance_m','work_seconds')]
         facts=['' if value is None else value for value in facts]
         if facts[2]!='':facts[2]=str(facts[2]).replace('.',',')
@@ -1306,6 +1346,8 @@ def workout_content(form, db, athlete):
         program=ProgramContent.model_validate(dict(title=form.title,focus=form.prescription_focus,
                                                   exercises=exercises,reason='Программа отредактирована тренером.'))
         value=materialize(program,week)
+        if selected_places(week['training_profile']):
+            value['prescription']['place'] = session_place(week['training_profile'], value['prescription'], '')
         if form.recovery_minutes is not None and form.recovery_minutes>value['minutes']:
             raise ValueError('Вариант восстановления не должен быть длиннее рассчитанной тренировки.')
         return value['minutes'],value['instructions'],value['prescription']
@@ -1523,9 +1565,13 @@ def add_log(athlete_id: int, form: Annotated[JournalForm, Form()], db: DB, accou
             if form.from_plan and workout["date"] != form.day.isoformat():
                 raise HTTPException(409, "Дата тренировки изменилась. Откройте план ещё раз.")
             title = workout["title"]
-            allowed={r['exercise_id'] for r in workout['prescription'].get('exercises',[]) if r['phase']=='main'}
+            allowed = {r['exercise_id']: r for r in workout['prescription'].get('exercises', []) if r['phase'] == 'main'}
             if any(r['exercise_id'] not in allowed for r in exercise_results):
                 raise HTTPException(422,'Результаты должны относиться к упражнениям выбранной тренировки.')
+            for entry in exercise_results:
+                exercise = allowed[entry['exercise_id']]
+                if exercise.get('custom_exercise'):
+                    entry['name'] = exercise['name']
         elif exercise_results:
             raise HTTPException(422,'Выберите тренировку из плана для записи подходов.')
         if form.status=='Пропущено' and exercise_results:
@@ -1586,8 +1632,11 @@ def add_checkin(athlete_id: int, form: Annotated[CheckinForm, Form()], db: DB, a
 
 
 def single_workout_week(week: dict) -> dict:
+    adjacent = week["adjacent_sessions"]
+    if not week.get("workout_date"):
+        adjacent = adjacent + week["current_plan"]
     return {**week, "sessions_per_week": 1, "current_plan": [],
-            "adjacent_sessions": week["adjacent_sessions"] + week["current_plan"]}
+            "adjacent_sessions": adjacent}
 
 
 @app.post("/athletes/{athlete_id}/analysis")
@@ -1595,24 +1644,39 @@ async def run_analysis(
     request: Request, athlete_id: int, db: DB, account: Account,
     mode: Annotated[Literal["analysis", "plan", "single"], Form()] = "analysis",
     request_notes: Annotated[str, Form(max_length=1600)] = "",
+    workout_date: Annotated[date | None, Form()] = None,
+    requested_minutes: Annotated[Minutes | None, Form()] = None,
 ):
     require(account, "coach")
     athlete = athlete_for(db, account, athlete_id)
-    if athlete.get("training_paused"):
-        return redirect(profile_url(athlete_id, "analysis"), "training_paused")
+    report_kind = "plan" if mode == "single" else mode
+    result_url = profile_url(athlete_id, report_kind)
+    if athlete.get("training_paused") and report_kind == "plan":
+        return redirect(result_url, "training_paused")
     end = store.today()
     basis = {"base_method": account["coach_method"]}
-    week = store.report_week(store.snapshot(db, athlete, end), athlete, basis)
+    if report_kind == "plan" and requested_minutes is not None:
+        basis["requested_minutes"] = requested_minutes
+    if mode == "single" and workout_date:
+        check_workout_date(workout_date)
+        basis["workout_date"] = workout_date.isoformat()
+    week = store.report_week(db, store.snapshot(db, athlete, end), athlete, basis)
     snapshot_hash = store.fingerprint(week)
     request_notes = request_notes.strip()
     request_week = single_workout_week(week) if mode == "single" else week
+    if mode == "analysis" and athlete.get("training_paused"):
+        request_week = {**request_week, "observations_only": True}
     if request_notes:
         request_week = {**request_week, "request_notes": request_notes}
-    report_kind = "plan" if mode == "single" else mode
-    previous=db.execute('SELECT snapshot_hash,result,review,created_at FROM analyses WHERE athlete_id=%s ORDER BY id DESC LIMIT 1',
-                        (athlete_id,)).fetchone()
+    previous = db.execute(
+        """SELECT snapshot_hash, result, review, created_at FROM analyses
+           WHERE athlete_id = %s AND COALESCE(result->>'kind', 'analysis') = %s ORDER BY id DESC LIMIT 1""",
+        (athlete_id, report_kind),
+    ).fetchone()
     configured_model = model_label()
     usable_models = {configured_model, GROQ_BACKUP_MODELS.get(configured_model, configured_model)}
+    previous_result = previous['result'] if previous else {}
+    observations = report_kind == 'analysis' and not previous_result.get('draft_adjustments')
     if (previous and previous['review']=='pending' and previous['snapshot_hash']==snapshot_hash
             and previous['created_at']>=int(time.time())-300
             and previous['result'].get('status')=='draft_ready'
@@ -1621,26 +1685,30 @@ async def run_analysis(
             and bool(previous['result'].get('single_workout')) == (mode == 'single')
             and previous['result'].get('model') in usable_models
             and previous['result'].get('request_notes','')==request_notes
-            and previous['result'].get('method_check',{}).get('status')=='passed'):
-        return redirect(profile_url(athlete_id,'analysis'),'analysis_cached')
+            and (observations or previous_result.get('method_check', {}).get('status') == 'passed')
+            and not (athlete.get('training_paused') and previous_result.get('draft_adjustments'))):
+        return redirect(result_url, 'report_cached' if observations else 'analysis_cached')
     try:
         result = {**await build_report(request_week, report_kind), **basis}
         if mode == "single":
             result["single_workout"] = True
     except ModelUnavailable as error:
         quota = isinstance(error, GroqRateLimited)
-        request.state.analysis_retry = {"mode": mode, "notes": request_notes, "quota": quota}
-        return athlete_page(request, athlete_id, db, account, tab="analysis")
+        request.state.analysis_retry = {"mode": mode, "notes": request_notes, "quota": quota,
+                                        "workout_date": basis.get("workout_date"),
+                                        "requested_minutes": basis.get("requested_minutes")}
+        return athlete_page(request, athlete_id, db, account, tab=report_kind)
     with store.write(db, athlete_id):
         athlete = athlete_for(db, account, athlete_id)
-        if athlete.get("training_paused"):
-            return redirect(profile_url(athlete_id, "analysis"), "training_paused")
-        current = store.report_week(store.snapshot(db, athlete, store.today()), athlete, result)
+        if athlete.get("training_paused") and report_kind == "plan":
+            return redirect(result_url, "training_paused")
+        current = store.report_week(db, store.snapshot(db, athlete, store.today()), athlete, result)
         if store.fingerprint(current) != snapshot_hash:
             raise HTTPException(409, "Данные обновились во время анализа. Запустите его ещё раз.")
         latest = db.execute(
-            "SELECT snapshot_hash, result, review FROM analyses WHERE athlete_id = %s ORDER BY id DESC LIMIT 1",
-            (athlete_id,),
+            """SELECT snapshot_hash, result, review FROM analyses
+               WHERE athlete_id = %s AND COALESCE(result->>'kind', 'analysis') = %s ORDER BY id DESC LIMIT 1""",
+            (athlete_id, report_kind),
         ).fetchone()
         payload = {**result, "request_notes": request_notes} if request_notes else result
         if not latest or (latest["snapshot_hash"], latest["result"], latest["review"]) != (
@@ -1650,7 +1718,7 @@ async def run_analysis(
                 "INSERT INTO analyses (athlete_id, snapshot_hash, result, created_at) VALUES (%s, %s, %s, %s)",
                 (athlete_id, snapshot_hash, Jsonb(payload), int(time.time())),
             )
-    return redirect(profile_url(athlete_id, "analysis"), "analysis")
+    return redirect(result_url, "ai_plan" if report_kind == "plan" else "analysis")
 
 
 @app.post("/athletes/{athlete_id}/analyses/{analysis_id}/sessions")
@@ -1662,7 +1730,7 @@ async def edit_draft_session(
     athlete = athlete_for(db, coach, athlete_id)
     row = db.execute(
         """SELECT result, snapshot_hash FROM analyses WHERE id = %s AND athlete_id = %s AND review = 'pending'
-           AND id = (SELECT MAX(id) FROM analyses WHERE athlete_id = %s)""",
+           AND id = (SELECT MAX(id) FROM analyses WHERE athlete_id = %s AND result->>'kind' = 'plan')""",
         (analysis_id, athlete_id, athlete_id),
     ).fetchone()
     if not row or athlete.get('training_paused'):
@@ -1671,7 +1739,8 @@ async def edit_draft_session(
     if original.get('health_review') and not original.get('goal_checked'):
         raise HTTPException(409, 'Обновите черновик и проверьте основную часть по цели спортсмена.')
     today = store.today()
-    week = store.report_week(store.snapshot(db, athlete, today), athlete, original)
+    snapshot = store.snapshot(db, athlete, today)
+    week = store.report_week(db, snapshot, athlete, original)
     if store.fingerprint(week) != row['snapshot_hash']:
         raise HTTPException(409, "Данные изменились. Обновите черновик.")
     sessions = original.get('draft_sessions', [])
@@ -1679,6 +1748,12 @@ async def edit_draft_session(
     if not sessions or (form.session_date and not previous):
         raise HTTPException(422, 'Выберите занятие актуального черновика.')
     candidate = dict(original)
+    if original.get('single_workout'):
+        if form.day and form.day != form.session_date and not form.remove:
+            check_workout_date(form.day)
+            candidate['workout_date'] = form.day.isoformat()
+            week = store.report_week(db, snapshot, athlete, candidate)
+    candidate_hash = store.fingerprint(week)
     if original.get('single_workout'):
         week = single_workout_week(week)
     if original.get('request_notes'):
@@ -1696,11 +1771,15 @@ async def edit_draft_session(
         else:
             if len(updated_sessions) >= week['sessions_per_week']:
                 raise DraftConstraintError('В черновике уже максимальное число занятий на неделю.')
-            if not form.title or not form.day or not today < form.day <= today + timedelta(days=7):
-                raise DraftConstraintError('Укажите название и дату на ближайшие 7 дней.')
+            if not form.title or not form.day:
+                raise DraftConstraintError('Укажите название и дату занятия.')
+            if original.get('single_workout') and candidate.get('workout_date'):
+                check_workout_date(form.day)
+            elif not today < form.day <= today + timedelta(days=7):
+                raise DraftConstraintError('Выберите дату на ближайшие 7 дней.')
             program = ProgramContent(title=form.title, focus=form.prescription_focus,
                                      exercises=json.loads(form.prescription_json), reason='Правка тренера.')
-            changed = materialize(program, week)
+            changed = materialize(program, week, allow_coach_exercise=True)
             changed['date'] = form.day.isoformat()
             changed['prescription']['place'] = session_place(week['training_profile'], changed['prescription'],
                                                               original.get('request_notes', ''))
@@ -1728,17 +1807,22 @@ async def edit_draft_session(
     }]
     with store.write(db, athlete_id):
         athlete = athlete_for(db, coach, athlete_id)
-        current = store.report_week(store.snapshot(db, athlete, store.today()), athlete, original)
+        snapshot = store.snapshot(db, athlete, store.today())
+        current = store.report_week(db, snapshot, athlete, original)
         if athlete.get('training_paused') or store.fingerprint(current) != row['snapshot_hash']:
             raise HTTPException(409, "Данные изменились. Обновите черновик.")
+        if candidate.get('workout_date') != original.get('workout_date'):
+            updated_week = store.report_week(db, snapshot, athlete, candidate)
+            if store.fingerprint(updated_week) != candidate_hash:
+                raise HTTPException(409, "Расписание на выбранную дату изменилось. Обновите черновик.")
         updated = db.execute(
-            """UPDATE analyses SET result = %s WHERE id = %s AND athlete_id = %s AND review = 'pending'
-               AND result = %s AND id = (SELECT MAX(id) FROM analyses WHERE athlete_id = %s)""",
-            (Jsonb(candidate), analysis_id, athlete_id, Jsonb(original), athlete_id),
+            """UPDATE analyses SET result = %s, snapshot_hash = %s WHERE id = %s AND athlete_id = %s AND review = 'pending'
+               AND result = %s AND id = (SELECT MAX(id) FROM analyses WHERE athlete_id = %s AND result->>'kind' = 'plan')""",
+            (Jsonb(candidate), candidate_hash, analysis_id, athlete_id, Jsonb(original), athlete_id),
         ).rowcount
         if not updated:
             raise HTTPException(409, "Черновик уже изменился. Откройте последнюю версию.")
-    return redirect(profile_url(athlete_id, "analysis"), "analysis")
+    return redirect(profile_url(athlete_id, "plan"), "ai_plan")
 
 
 @app.post("/athletes/{athlete_id}/analyses/{analysis_id}/review")
@@ -1756,13 +1840,19 @@ def review_analysis(
         ).fetchone()
         if analysis is None:
             raise HTTPException(404, "Анализ не найден.")
-        if analysis["review"] != "pending":
-            return redirect(profile_url(athlete_id, "analysis"), analysis["review"])
         result = analysis["result"]
+        report_kind = result.get("kind", "analysis")
+        result_url = profile_url(athlete_id, report_kind)
+        if analysis["review"] != "pending":
+            return redirect(result_url, analysis["review"])
         if review == "approved":
             if athlete.get("training_paused"):
                 raise HTTPException(409, "Тренировки на паузе.")
-            latest = db.execute("SELECT MAX(id) AS id FROM analyses WHERE athlete_id = %s", (athlete_id,)).fetchone()["id"]
+            latest = db.execute(
+                """SELECT MAX(id) AS id FROM analyses
+                   WHERE athlete_id = %s AND COALESCE(result->>'kind', 'analysis') = %s""",
+                (athlete_id, report_kind),
+            ).fetchone()["id"]
             if latest != analysis_id:
                 raise HTTPException(409, "Есть более новый разбор. Откройте последний результат перед утверждением.")
             if result["status"] != "draft_ready":
@@ -1777,7 +1867,7 @@ def review_analysis(
             if check not in ('passed', 'manual'):
                 raise HTTPException(409, "Повторите анализ, чтобы проверить черновик по методике перед утверждением.")
             end = store.today()
-            current = store.report_week(store.snapshot(db, athlete, end), athlete, result)
+            current = store.report_week(db, store.snapshot(db, athlete, end), athlete, result)
             if store.fingerprint(current) != analysis["snapshot_hash"]:
                 raise HTTPException(409, "Данные или план изменились. Запустите новый анализ перед утверждением.")
             try:
@@ -1827,4 +1917,4 @@ def review_analysis(
                 **({'health_confirmed': True} if review == 'approved' and result.get('health_review') else {}),
             }}), analysis_id),
         )
-    return redirect(profile_url(athlete_id, "analysis"), review)
+    return redirect(result_url, review)

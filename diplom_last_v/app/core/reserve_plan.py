@@ -3,16 +3,16 @@
 import re
 
 from app.core.exercise_catalog import BY_ID, eligible, equipment_by_place, exercise_places, weekly_places
-from app.core.training_program import DetailedSession, ExerciseSet, duration_target, seconds_for, session_time_limit
+from app.core.training_program import DetailedSession, ExerciseSet, duration_target, phase_exercise, seconds_for, session_time_limit
 
 
 FOCUS_BY_GOAL = {
-    'glutes': ('Ягодицы и корпус', ('hip_thrust', 'glute_bridge'), ('cable_kickback', 'band_abduction', 'side_lying_abduction'), ('dead_bug', 'forearm_plank')),
+    'glutes': ('Ягодицы и корпус', ('hip_thrust', 'glute_bridge'), ('cable_kickback', 'band_abduction', 'side_lying_abduction', 'band_clamshell'), ('dead_bug', 'forearm_plank')),
     'back': ('Спина и корпус', ('cable_row', 'band_row', 'db_row', 'bird_dog'), ('lat_pulldown', 'supported_pullup', 'thoracic_rotation'), ('dead_bug', 'forearm_plank')),
-    'legs': ('Ноги и таз', ('goblet_squat', 'box_squat', 'glute_bridge'), ('db_rdl', 'kb_deadlift', 'side_lying_abduction'), ('calf_raise',)),
+    'legs': ('Ноги и таз', ('goblet_squat', 'box_squat', 'glute_bridge'), ('db_rdl', 'kb_deadlift', 'side_lying_abduction', 'step_up'), ('calf_raise',)),
     'flexibility': ('Подвижность', ('thoracic_rotation', 'chest_stretch'), ('hamstring_stretch', 'hip_flexor_stretch'), ('glute_stretch',)),
     'endurance': ('Выносливость', ('cycling', 'easy_walk', 'march'), ('dead_bug', 'calf_raise')),
-    'core': ('Мышцы корпуса', ('dead_bug',), ('forearm_plank',), ('bird_dog',)),
+    'core': ('Мышцы корпуса', ('dead_bug',), ('forearm_plank', 'side_plank'), ('bird_dog',)),
     'whole_body': ('Силовая подготовка', ('db_rdl', 'hip_thrust', 'glute_bridge'), ('cable_row', 'band_row', 'db_row', 'bird_dog'), ('db_press', 'incline_pushup', 'wall_pushup')),
 }
 TEXT_GOALS = (
@@ -76,7 +76,12 @@ def reserve_sessions(week, offsets):
     level = profile['level']
     activity = profile.get('activity', 'auto')
     explicit_sport = activity in ('swimming', 'running', 'cycling')
-    longer_strength = maximum >= 40 and bool(relevant_strength_groups(profile))
+    strength_groups = set().union(*(STRENGTH_GOALS.get(goal, ()) for goal in goals))
+    longer_strength = maximum >= 30 and bool(strength_groups) and not explicit_sport
+    recent_main = [
+        row['exercise_id'] for session in week.get('previous_plan', [])
+        for row in (session.get('prescription') or {}).get('exercises', []) if row['phase'] == 'main'
+    ]
     sessions = []
     for index, offset in enumerate(offsets):
         used_places = places[index % len(places):] + places[:index % len(places)]
@@ -85,17 +90,26 @@ def reserve_sessions(week, offsets):
             focus, *groups = FOCUS_BY_GOAL[goals[0]]
             if explicit_sport:
                 focus, group = {'swimming': ('Плавание', ('crawl', 'long_crawl')),
-                                'running': ('Ходьба и бег', ('easy_walk', 'easy_run') if level == 'beginner' else ('easy_run', 'easy_walk')),
+                                'running': ('Ходьба и бег', ('easy_walk', 'treadmill_run', 'easy_run') if level == 'beginner' else ('treadmill_run', 'easy_run', 'easy_walk')),
                                 'cycling': ('Велотренировка', ('cycling',))}[activity]
                 groups = [group]
             else:
                 groups = [*groups, *(group for goal in goals[1:] for group in FOCUS_BY_GOAL[goal][1:])]
-            main = list(dict.fromkeys(next((key for key in group if key in available), None) for group in groups))
-            main = [key for key in main if key]
+            main = []
+            for position, group in enumerate(groups):
+                choices = [key for key in group if key in available and key not in main]
+                if not choices:
+                    continue
+                if position == 0:
+                    main.append(next((key for key in recent_main if key in choices), choices[0]))
+                else:
+                    main.append(choices[index % len(choices)])
             if longer_strength:
                 # Add related movement patterns before including accessory variations of the same pattern.
                 ordered = HEALTH_DAY_GROUPS[index % len(HEALTH_DAY_GROUPS)]
                 for group in ordered:
+                    if group not in strength_groups:
+                        continue
                     keys = HEALTH_MAIN_GROUPS[group]
                     if not set(main).intersection(keys):
                         alternate = next((key for key in keys if key in available), None)
@@ -107,6 +121,9 @@ def reserve_sessions(week, offsets):
                 accessories = [item['id'] for item in catalogue if item['id'] in available and item['mode'] == 'reps'
                                and targets.intersection(item['targets'])]
                 move_count = 6 if level == 'beginner' else 9 if maximum >= 75 else 8
+                if accessories:
+                    shift = index % len(accessories)
+                    accessories = accessories[shift:] + accessories[:shift]
                 main = list(dict.fromkeys([*main, *accessories]))[:move_count]
             if not main:
                 continue
@@ -123,13 +140,12 @@ def reserve_sessions(week, offsets):
                         block.sets += 1
             else:
                 step = 0
-                warmup_key = next((key for key in ('march', 'shoulder_warmup', 'easy_walk') if key in available), None)
-                cooldown_key = next((key for key in ('relax', 'easy_walk', 'shoulder_warmup') if key in available), None)
-                if not warmup_key or not cooldown_key:
-                    continue
                 warmup_seconds, cooldown_seconds = stage_seconds(week, longer=longer_strength)
-                warmup = entry(warmup_key, 'warmup', 1, 0, warmup_seconds, 0, 2)
-                cooldown = entry(cooldown_key, 'cooldown', 1, 0, cooldown_seconds, 0, 2)
+                definitions = [BY_ID[key] for key in main]
+                warmup = phase_exercise('warmup', definitions, available, warmup_seconds)
+                cooldown = phase_exercise('cooldown', definitions, available, cooldown_seconds)
+                if warmup is None or cooldown is None:
+                    continue
             prepared = preparation_sets(main, longer_strength and maximum >= 60 and level != 'beginner')
             # A preparation set only belongs in the plan if its working exercise fits as well.
             budget = limit - seconds_for(warmup, profile) - seconds_for(cooldown, profile) - 45
@@ -137,7 +153,7 @@ def reserve_sessions(week, offsets):
             for key in main:
                 choices = ((3, 10, 30), (2, 8, 30), (1, 6, 20)) if longer_strength else ((2, 8, 30), (1, 6, 20), (1, 4, 10))
                 for sets, reps, seconds in choices:
-                    if key in ('cycling', 'easy_run', 'easy_walk', 'march'):
+                    if key in ('cycling', 'easy_run', 'treadmill_run', 'easy_walk', 'march'):
                         seconds *= 8
                     compound = key in {'db_rdl', 'hip_thrust', 'cable_row', 'db_press', 'chest_supported_row',
                                        'box_squat', 'goblet_squat', 'supported_pullup'}
@@ -232,13 +248,10 @@ def reserve_health_sessions(week, offsets):
     for index, offset in enumerate(offsets):
         for place in places[index % len(places):] + places[:index % len(places)]:
             available = {item['id'] for item in catalogue if place in exercise_places(item, inventory)}
-            general = ('easy_walk', 'march', 'shoulder_warmup', 'relax')
-            warmup = next((key for key in general if key in available), None)
-            cooldown = next((key for key in ('relax', *general) if key in available), None)
             preferred = (*priorities, 'easy_walk', 'cycling', 'calf_raise', 'thoracic_rotation', 'chest_stretch', 'march')
             if profile.get('activity') in ('running', 'cycling', 'swimming'):
                 preferred = [key for key in preferred if BY_ID[key]['activity'] == profile['activity']]
-            if not (warmup and cooldown) or minutes < 7 or place == 'pool':
+            if minutes < 7 or place == 'pool':
                 continue
             if relevant:
                 ordered = HEALTH_DAY_GROUPS[index % len(HEALTH_DAY_GROUPS)]
@@ -259,6 +272,11 @@ def reserve_health_sessions(week, offsets):
                             main.append(accessory)
             else:
                 main = [key for key in dict.fromkeys(preferred) if key in available][:2]
+            definitions = [BY_ID[key] for key in main]
+            warmup = phase_exercise('warmup', definitions, available, warmup_seconds)
+            cooldown = phase_exercise('cooldown', definitions, available, cooldown_seconds)
+            if warmup is None or cooldown is None:
+                continue
             prepared = preparation_sets(main, longer_strength and minutes >= 60 and profile['level'] != 'beginner')
             budget = minutes * 60 - warmup_seconds - cooldown_seconds - 45
             blocks = []
@@ -286,9 +304,7 @@ def reserve_health_sessions(week, offsets):
             sessions.append(DetailedSession(day_offset=offset, title=name,
                 focus=f'{PLACE_FOCUS[place]}: {focus}.',
                 reason='Рабочая часть подобрана по цели и инвентарю. Допустимость нагрузки проверяет тренер.',
-                exercises=[entry(warmup, 'warmup', 1, 0, warmup_seconds, 0, 2),
-                           *(item for item in prepared if item.exercise_id in used), *blocks,
-                           entry(cooldown, 'cooldown', 1, 0, cooldown_seconds, 0, 2)]))
+                exercises=[warmup, *(item for item in prepared if item.exercise_id in used), *blocks, cooldown]))
             break
     return sessions
 

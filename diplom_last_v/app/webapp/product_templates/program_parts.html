@@ -1,7 +1,7 @@
 {% macro program_table(p) %}
 {% if p and p.version==2 %}
 <div class="program-detail">{% if p.place %}<span class="badge neutral">{{ training_places.get(p.place, p.place) }}</span>{% endif %}<p class="program-focus"><strong>Задача:</strong> {{ p.focus }}</p><div class="program-table-wrap"><table class="program-table"><thead><tr><th>Упражнение</th><th>Объём</th><th>Отдых</th><th>Усилие</th></tr></thead><tbody>
-{% for phase,label in [('warmup','Разминка'),('main','Основная часть'),('cooldown','Завершение')] %}<tr class="program-phase"><th colspan="4">{{ label }} · около {{ p.phase_minutes[phase]|round(0,'ceil')|int }} мин</th></tr>{% for e in p.exercises if e.phase==phase %}<tr><td><strong>{{ e.name }}</strong><small>{{ e.technique }}</small></td><td data-label="Объём">{{ e.volume }}</td><td data-label="Отдых">{{ e.rest_seconds }} сек между подходами{% if 'на каждую сторону' in e.volume %} и сторонами{% endif %}</td><td data-label="Усилие">{{ e.effort }}/10</td></tr>{% endfor %}{% endfor %}</tbody></table></div>
+{% for phase,label in [('warmup','Разминка'),('main','Основная часть'),('cooldown','Заминка')] %}<tr class="program-phase"><th colspan="4">{{ label }} · около {{ p.phase_minutes[phase]|round(0,'ceil')|int }} мин</th></tr>{% for e in p.exercises if e.phase==phase %}<tr><td><strong>{{ e.name }}</strong><small>{{ e.technique }}</small></td><td data-label="Объём">{{ e.volume }}</td><td data-label="Отдых">{{ e.rest_seconds }} сек между подходами{% if 'на каждую сторону' in e.volume %} и сторонами{% endif %}</td><td data-label="Усилие">{{ e.effort }}/10</td></tr>{% endfor %}{% endfor %}</tbody></table></div>
 <p class="help">Время включает работу, отдых и по 45 секунд на переходы.{% if not p.health_review %} Для силовых вес подбирается под указанное усилие; максимальные попытки не назначаются.{% endif %}</p>
 {% if p.time_adjustments %}<details><summary>Как программа уложена в доступное время</summary>{% for change in p.time_adjustments %}<p class="help">{{ change }}</p>{% endfor %}</details>{% endif %}
 <details class="program-progression"><summary>Следующий шаг и прогрессия</summary>{% if not p.health_review %}<p>Объём повышается после двух сопоставимых выполненных занятий с сохранённой техникой, целевым усилием и обычным восстановлением. За один шаг меняется один параметр.</p>{% endif %}{% for e in p.exercises if e.phase=='main' %}<p><strong>{{ e.name }}:</strong> {{ e.progression.next_step }}</p>{% endfor %}</details>
@@ -9,8 +9,19 @@
 {% endmacro %}
 
 {% macro editor_row(e=none, health=none) %}
-<div class="program-editor-row" data-program-row><label>Упражнение<select data-exercise-id><option value="">Выберите упражнение</option>{% for choice in exercise_catalog if not health or choice.id in health.exercise_ids %}<option value="{{ choice.id }}" data-mode="{{ choice.mode }}" {% if e and e.exercise_id==choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}</select></label>
-<label>Этап<select data-phase>{% for key,label in [('warmup','Разминка'),('main','Основная часть'),('cooldown','Завершение')] %}<option value="{{ key }}" {% if e and e.phase==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+{% set custom = e.get('custom_exercise') if e else none %}
+<div class="program-editor-row" data-program-row>
+<label>Упражнение<select data-exercise-id><option value="">Выберите упражнение</option><option value="custom" {% if custom %}selected{% endif %}>Своё упражнение</option>{% for choice in exercise_catalog if not health or choice.id in health.exercise_ids %}<option value="{{ choice.id }}" data-mode="{{ choice.mode }}" {% if e and e.exercise_id==choice.id %}selected{% endif %}>{{ choice.name }}</option>{% endfor %}</select></label>
+<label>Этап<select data-phase>{% for key,label in [('warmup','Разминка'),('main','Основная часть'),('cooldown','Заминка')] %}<option value="{{ key }}" {% if e and e.phase==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<fieldset class="program-custom-exercise" data-custom-exercise data-definition="{{ (custom or {})|tojson|forceescape }}" {% if not custom %}hidden disabled{% endif %}>
+<legend>Своё упражнение</legend>
+<label>Название<input data-custom-name maxlength="100" required value="{{ custom.name if custom else '' }}"></label>
+<label>Техника (необязательно)<input data-custom-technique maxlength="200" value="{{ custom.technique if custom else '' }}"></label>
+<label>Вид объёма<select data-custom-mode>{% for key,label in [('reps','Повторы'),('time','Секунды'),('distance','Метры')] %}<option value="{{ key }}" {% if custom and custom.mode==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>Вид подготовки<select data-custom-activity>{% for key,label in training_activities.items() %}<option value="{{ key }}" {% if custom and custom.activity==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>Инвентарь<select data-custom-equipment multiple size="3">{% for key,label in training_equipment.items() %}<option value="{{ key }}" {% if custom and key in custom.equipment %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="checkbox"><input type="checkbox" data-custom-unilateral {% if custom and custom.unilateral %}checked{% endif %}> Выполняется на каждую сторону</label>
+</fieldset>
 <label>Подходы<input data-sets type="number" min="1" max="{{ health.max_sets if health else 6 }}" value="{{ e.sets if e else 1 }}"></label>
 <label><span data-volume-label>Повторы / секунды / метры</span><input data-volume type="number" min="1" value="{{ (e.repetitions or e.work_seconds or e.distance_m) if e else 10 }}"></label>
 <label>Отдых, сек<input data-rest type="number" min="0" max="300" value="{{ e.rest_seconds if e else 30 }}"></label>

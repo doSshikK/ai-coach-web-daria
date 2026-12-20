@@ -2,7 +2,7 @@ import json
 import csv
 import io
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -105,10 +105,10 @@ def test_filled_intake_can_publish_a_catalogue_draft_when_the_model_fails(signed
         week = store.snapshot(db, db.execute('SELECT * FROM athletes WHERE id=2').fetchone(), today)
     assert agent.model_context(week)['previous_plan'][0]['title'] == 'Прежняя программа'
     monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=agent.StructuredResponseError('Сбой формата')))
-    response = coach.post(path + '/analysis', data={'mode': 'single'})
+    response = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': ''})
     single = response.context['analyses'][0]['payload']
     assert single['single_workout'] and len(single['draft_sessions']) == 1
-    response = coach.post(path + '/analysis', data={'mode': 'plan'})
+    response = coach.post(path + '/analysis', data={'mode': 'plan', 'workout_date': str(today + timedelta(days=14))})
     analysis = response.context['analyses'][0]
     draft = analysis['payload']
     assert draft['source'] == 'catalogue' and draft['method_check']['status'] == 'manual'
@@ -122,7 +122,8 @@ def test_filled_intake_can_publish_a_catalogue_draft_when_the_model_fails(signed
     assert original['title'] not in athlete.get(path + '/training.ics').text
     draft_url = f"{path}/analyses/{analysis['id']}"
     assert coach.post(draft_url + '/sessions', data={'session_date': original['date'], 'remove': 'true'}).status_code == 200
-    exercises_json = json.dumps([{k: e[k] for k in ExerciseSet.model_fields} for e in original['prescription']['exercises']])
+    exercises_json = json.dumps([{k: e[k] for k in ExerciseSet.model_fields if k in e}
+                                 for e in original['prescription']['exercises']])
     changed = coach.post(draft_url + '/sessions', data={'title': 'Тренировка после правки', 'day': original['date'],
                          'prescription_focus': original['prescription']['focus'], 'prescription_json': exercises_json})
     assert changed.status_code == 200 and 'Тренировка после правки' in changed.text
@@ -191,12 +192,13 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
     report_path = f"{path}/analyses/{row['id']}"
     with store.connection() as db:
         db.execute("UPDATE analyses SET result = result - 'goal_checked' WHERE id = %s", (row['id'],))
-    assert 'Нужно пересобрать черновик' in coach.get(path + '?tab=analysis').text
+    assert 'Нужно пересобрать черновик' in coach.get(path + '?tab=plan').text
     assert coach.post(report_path + '/review', data={'review': 'approved', 'confirm_method': 'true'}).status_code == 409
     with store.connection() as db:
         db.execute('UPDATE analyses SET result = %s WHERE id = %s', (Jsonb(result), row['id']))
     session = result['draft_sessions'][0]
-    fields = [{key: exercise[key] for key in ExerciseSet.model_fields} for exercise in session['prescription']['exercises']]
+    fields = [{key: exercise[key] for key in ExerciseSet.model_fields if key in exercise}
+              for exercise in session['prescription']['exercises']]
     fields[1].update(exercise_id='db_rdl', repetitions=8, work_seconds=None)
     assert coach.post(report_path + '/sessions', data={'session_date': session['date'], 'day': session['date'],
                      'title': session['title'], 'prescription_focus': session['prescription']['focus'],
@@ -209,16 +211,19 @@ def test_pain_keeps_a_private_week_draft_and_filters_provoking_exercises(signed_
 
 
 def test_urgent_symptoms_save_the_schedule_without_assigning_exercises(signed_in, monkeypatch):
-    coach, _, path, _ = signed_in
+    coach, _, path, today = signed_in
     complete_profile(coach, path)
     coach.post(path + '/workouts/1/delete')
     generator = AsyncMock()
     monkeypatch.setattr(agent, 'request_draft', generator)
-    page = coach.post(path + '/analysis', data={'mode': 'single', 'request_notes': 'После тренировки была боль в груди.'})
+    chosen = (today + timedelta(days=14)).isoformat()
+    page = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': chosen,
+                                             'request_notes': 'После тренировки была боль в груди.'})
     row = page.context['analyses'][0]
     result = row['payload']
     assert result['single_workout'] and result['health_review']['urgent']
     assert len(result['plan_outline']) == 1 and not result['draft_sessions']
+    assert result['plan_outline'][0]['date'] == chosen
     assert 'До назначения упражнений нужна медицинская оценка.' in page.text
     assert 'Отправить тренировку' not in page.text
     assert coach.post(f"{path}/analyses/{row['id']}/review", data={'review': 'approved', 'confirm_method': 'true'}).status_code == 409
@@ -500,11 +505,11 @@ def test_athlete_intake_unlocks_first_plan_without_journal(signed_in, monkeypatc
         assert 'Первая неделя' in athlete.get(path + '?tab=plan').text
 
 
-def test_body_measurements_are_shared_with_coach_and_omitted_from_model_context(signed_in):
+def test_body_measurements_are_available_to_coach_and_used_in_model_context(signed_in):
     coach, athlete, path, today = signed_in
     fields = dict(activity='auto', primary_goal='other', primary_goal_text='Укрепить мышцы корпуса',
                   places=['', 'home'], level='beginner', limitations='Нет жалоб.',
-                  sex='female', age=25, chest_cm=88, waist_cm='72,5', hips_cm=97, upper_arm_cm=28,
+                  sex='female', age=25, height_cm=170, weight_kg=64, chest_cm=88, waist_cm='72,5', hips_cm=97, upper_arm_cm=28,
                   thigh_cm=53, calf_cm=35)
     assert athlete.post(path + '/intake', data={**fields, 'waist_cm': '-5'}).status_code == 422
     response = athlete.post(path + '/intake', data=fields)
@@ -518,9 +523,12 @@ def test_body_measurements_are_shared_with_coach_and_omitted_from_model_context(
         row = db.execute('SELECT * FROM athletes WHERE id = %s', (athlete_id,)).fetchone()
         profile = row['training_profile']
     assert profile['waist_cm'] == 72.5 and profile['calf_cm'] == 35
-    context = agent.model_context({'training_profile': profile, 'analysis_date': today.isoformat()})
+    context = agent.model_context({'athlete_id': 'internal-id', 'training_profile': profile, 'analysis_date': today.isoformat()})
     assert context['training_profile']['age'] == 25
-    assert not {'sex', 'waist_cm', 'calf_cm'} & context['training_profile'].keys()
+    assert context['training_profile']['sex'] == 'female'
+    assert context['training_profile']['waist_cm'] == 72.5 and context['training_profile']['calf_cm'] == 35
+    assert context['training_profile']['height_cm'] == 170 and context['training_profile']['weight_kg'] == 64
+    assert 'athlete_id' not in context
 
     saved = coach.post(path + '/profile', data={
         **fields, 'name': 'Тестовый спортсмен', 'sex': '', 'waist_cm': '', 'upper_arm_cm': 29,
@@ -532,7 +540,7 @@ def test_body_measurements_are_shared_with_coach_and_omitted_from_model_context(
 
 
 def test_single_workout_can_be_sent_without_replacing_existing_plan(signed_in, monkeypatch):
-    coach, athlete, path, _ = signed_in
+    coach, athlete, path, today = signed_in
     complete_profile(coach, path)
     generator = AsyncMock(return_value=agent.DetailedWeekPlan(
         needs_review=False, summary='Черновик занятия.', signals=[], questions=[],
@@ -540,27 +548,160 @@ def test_single_workout_can_be_sent_without_replacing_existing_plan(signed_in, m
                                   reason='Спокойное знакомство с упражнениями.', exercises=exercises())],
     ))
     monkeypatch.setattr(agent, 'request_draft', generator)
-    draft = coach.post(path + '/analysis', data={'mode': 'single'})
+    assert 'name="workout_date" type="date"' in coach.get(path + '?tab=plan').text
+    chosen = today + timedelta(days=14)
+    requested = {'mode': 'single', 'workout_date': str(chosen), 'requested_minutes': 65}
+    draft = coach.post(path + '/analysis', data=requested)
     assert draft.status_code == 200 and 'Отправить тренировку' in draft.text
     week = generator.await_args.args[0]
-    assert week['sessions_per_week'] == 1 and len(week['adjacent_sessions']) == 1
+    assert week['session_minutes'] == week['hard_limits']['max_session_minutes'] == 65
+    assert week['sessions_per_week'] == 1 and not week['adjacent_sessions']
+    assert agent.model_context(week)['planning_calendar'] == [{
+        'day_offset': 1, 'date': str(chosen), 'weekday': agent.WEEKDAY_NAMES[chosen.weekday()],
+    }]
     assert 'Тренировка с нуля' not in athlete.get(path + '?tab=plan').text
+    cached = coach.post(path + '/analysis', data=requested)
+    assert 'Открыт готовый черновик' in cached.text
+    chosen += timedelta(days=4)
+    draft = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': str(chosen)})
+    assert 'Открыт готовый черновик' not in draft.text
     analysis_id = re.search(r'/analyses/(\d+)/review', draft.text).group(1)
     session = draft.context['analyses'][0]['payload']['draft_sessions'][0]
+    assert session['date'] == str(chosen)
     edit_path = path + f'/analyses/{analysis_id}/sessions'
-    data = dict(day=session['date'], session_date=session['date'], title='Правка тренера',
+    assert 'Своё упражнение' in draft.text
+    edited_exercises = [entry.model_dump() for entry in exercises()]
+    edited_exercises[1].update(exercise_id='custom', custom_exercise={
+        'name': 'Ягодичный мост с паузой', 'technique': 'Сделайте короткую паузу в верхней точке.',
+        'mode': 'reps', 'activity': 'fitness', 'equipment': [], 'targets': [], 'movement_tags': [],
+        'movement_pattern': 'other', 'unilateral': False,
+    })
+    new_day = str(chosen + timedelta(days=3))
+    data = dict(day=new_day, session_date=session['date'], title='Правка тренера',
                 minutes=session['minutes'], prescription_focus='Укрепление корпуса',
-                prescription_json=json.dumps([entry.model_dump() for entry in exercises()]))
+                prescription_json=json.dumps(edited_exercises))
     assert athlete.post(edit_path, data=data).status_code == 403
     edited = coach.post(edit_path, data=data)
     assert edited.status_code == 200
     payload = edited.context['analyses'][0]['payload']
     assert payload['original_sessions'][0]['title'] == 'Тренировка с нуля'
     assert payload['draft_edits'][0]['after']['title'] == 'Правка тренера'
+    assert payload['draft_sessions'][0]['date'] == new_day
+    custom = payload['draft_sessions'][0]['prescription']['exercises'][1]
+    assert custom['name'] == 'Ягодичный мост с паузой'
+    assert 'value="Ягодичный мост с паузой"' in coach.get(path + '?tab=plan').text
     assert 'Правка тренера' not in athlete.get(path + '?tab=plan').text
     assert coach.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 200
     plan = athlete.get(path + '?tab=plan').text
-    assert 'Правка тренера' in plan and 'Интервалы' in plan
+    assert 'Ягодичный мост с паузой' in plan and 'Интервалы' in plan
+    with store.connection() as db:
+        workout = db.execute("SELECT id, date FROM workouts WHERE title = 'Правка тренера'").fetchone()
+    assert workout['date'] == new_day
+    monkeypatch.setattr(store, 'today', lambda: date.fromisoformat(new_day))
+    logged = athlete.post(path + '/journal', data={
+        'day': new_day, 'workout_id': workout['id'], 'status': 'Выполнено', 'rpe': 4,
+        'exercise_results': json.dumps([{'exercise_id': custom['exercise_id'], 'completed_sets': 3, 'repetitions': 10}]),
+    })
+    assert logged.status_code == 200
+    assert 'Ягодичный мост с паузой' in coach.get(path + '/journal.csv').content.decode('utf-8-sig')
+    assert coach.get(path).context['exercise_progress'][0]['name'] == 'Ягодичный мост с паузой'
+
+
+def test_measurements_are_recorded_in_journal_and_used_with_coach_review(signed_in, monkeypatch):
+    coach, athlete, path, today = signed_in
+    complete_profile(coach, path)
+    previous = today - timedelta(days=14)
+    assert 'Сохранить замеры' in athlete.get(path + '?tab=journal').text
+    assert coach.post(path + '/measurements', data={'day': str(today), 'weight_kg': 66}).status_code == 403
+    assert athlete.post(path + '/measurements', data={'day': str(previous), 'weight_kg': '64,5', 'waist_cm': 75}).status_code == 200
+    assert athlete.post(path + '/measurements', data={'day': str(today), 'weight_kg': '64,5', 'waist_cm': 73}).status_code == 200
+    assert athlete.post(path + '/measurements', data={'day': str(today), 'chest_cm': 90}).status_code == 200
+    assert 'История замеров' in coach.get(path + '?tab=journal').text
+    generator = AsyncMock(return_value=agent.DetailedAssessment(
+        needs_review=False, summary='Вес стабилен между двумя измерениями, талия уменьшилась.',
+        questions=[], signals=[agent.Observation(observation='Талия уменьшилась на 2 см.', dates=[previous, today])],
+        adjustments=[agent.DetailedAdjustment(session_id=1, title='Контроль корпуса', focus='Контроль таза.',
+                                             reason='Умеренный объём на следующем занятии.', exercises=exercises())],
+    ))
+    monkeypatch.setattr(agent, 'request_draft', generator)
+    page = coach.post(path + '/analysis')
+    assert page.status_code == 200 and 'Утвердить замену' in page.text
+    week = generator.await_args.args[0]
+    assert week['training_profile']['waist_cm'] == 73 and week['training_profile']['chest_cm'] == 90
+    assert week['measurement_history']['weight_kg'] == [
+        {'date': str(previous), 'value': 64.5}, {'date': str(today), 'value': 64.5},
+    ]
+    assert 'Талия · 73 см' in page.text and 'Талия · 75 см' in page.text
+    assert 'Контроль корпуса' not in athlete.get(path + '?tab=plan').text
+    analysis_id = page.context['analyses'][0]['id']
+    assert athlete.post(path + '/measurements', data={'day': str(today), 'waist_cm': 72}).status_code == 200
+    assert coach.post(path + f'/analyses/{analysis_id}/review', data={'review': 'approved'}).status_code == 409
+
+
+def test_single_workout_date_checks_future_schedule_and_approval(signed_in, monkeypatch):
+    coach, _, path, today = signed_in
+    complete_profile(coach, path)
+    selected = today + timedelta(days=14)
+    generator = AsyncMock(side_effect=agent.ModelUnavailable('Сервис недоступен.'))
+    monkeypatch.setattr(agent, 'request_draft', generator)
+    assert coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': str(today - timedelta(days=1))}).status_code == 422
+    assert coach.post(path + '/workouts', data={'day': str(selected), 'title': 'Занятая дата', 'minutes': 25}).status_code == 200
+    blocked = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': str(selected)})
+    assert 'На выбранную дату уже назначена тренировка' in blocked.text
+    blocked = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': str(selected + timedelta(days=1))})
+    assert 'не хватает отдыха' in blocked.text
+    generator.assert_not_awaited()
+
+    chosen = str(selected + timedelta(days=2))
+    draft = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': chosen})
+    row = draft.context['analyses'][0]
+    assert row['payload']['draft_sessions'], row['payload']
+    assert row['payload']['draft_sessions'][0]['date'] == chosen
+    assert row['payload']['source'] == 'catalogue'
+    assert coach.post(path + '/workouts', data={'day': chosen, 'title': 'Новое занятие', 'minutes': 25}).status_code == 200
+    assert coach.post(path + f"/analyses/{row['id']}/review", data={
+        'review': 'approved', 'confirm_method': 'true',
+    }).status_code == 409
+
+
+def test_plan_and_journal_analysis_are_independent(signed_in, monkeypatch):
+    coach, athlete, path, today = signed_in
+    complete_profile(coach, path)
+    coach.post(path + '/workouts/1/delete')
+    with store.connection() as db:
+        db.execute("DELETE FROM workout_logs WHERE athlete_id = 1")
+    async def draft(week, mode, **kwargs):
+        if mode == 'plan':
+            return agent.DetailedWeekPlan(
+                needs_review=False, summary='Черновик отдельного занятия.', signals=[], questions=[],
+                sessions=[DetailedSession(day_offset=1, title='Контроль корпуса', focus='Контроль таза.',
+                                          reason='Первое занятие по анкете.', exercises=exercises())],
+            )
+        assert not week['current_plan'] and not week['training_log'] and week['wellbeing_log']
+        return agent.DetailedAssessment(
+            needs_review=False, summary='Есть одна отметка сна и усталости.', questions=[], adjustments=[],
+            signals=[agent.Observation(observation='Качество сна оценено на 6 из 10.', dates=[today])],
+        )
+    monkeypatch.setattr(agent, 'request_draft', draft)
+
+    plan_page = coach.get(path + '?tab=plan')
+    assert 'Составить план с ИИ' in plan_page.text and 'Составить одну тренировку' in plan_page.text
+    assert 'Запустить анализ' not in plan_page.text
+    plan_draft = coach.post(path + '/analysis', data={'mode': 'single', 'workout_date': str(today + timedelta(days=14))})
+    assert 'tab=plan' in str(plan_draft.url) and 'Отправить тренировку' in plan_draft.text
+    plan_id = plan_draft.context['analyses'][0]['id']
+
+    analysis_page = coach.get(path + '?tab=analysis')
+    assert 'Запустить анализ' in analysis_page.text
+    assert 'Составить план с ИИ' not in analysis_page.text and 'Отправить тренировку' not in analysis_page.text
+    analysis = coach.post(path + '/analysis', data={'mode': 'analysis'})
+    assert 'tab=analysis' in str(analysis.url) and 'Качество сна оценено на 6 из 10.' in analysis.text
+    assert 'Отметить просмотренным' in analysis.text and 'Отправить тренировку' not in analysis.text
+    assert 'Качество сна оценено на 6 из 10.' not in coach.get(path + '?tab=plan').text
+    assert 'Контроль корпуса' not in athlete.get(path + '?tab=plan').text
+    decision = coach.post(path + f'/analyses/{plan_id}/review', data={'review': 'approved'})
+    assert decision.status_code == 200 and 'tab=plan' in str(decision.url)
+    assert 'Контроль корпуса' in athlete.get(path + '?tab=plan').text
 
 
 def test_intake_history_records_athlete_changes_and_stays_private(signed_in):

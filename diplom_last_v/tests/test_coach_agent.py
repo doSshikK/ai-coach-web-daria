@@ -59,12 +59,12 @@ async def test_wellbeing_limits_skip_model_and_return_no_plan(week, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_analysis_still_requires_records_with_no_custom_method(week, monkeypatch):
-    week.update(coach_method="", training_log=[])
+    week.update(coach_method="", training_log=[], wellbeing_log=[])
     model = AsyncMock()
     monkeypatch.setattr(agent, "request_draft", model)
     result = await agent.build_report(week)
     assert result["status"] == "needs_input"
-    assert result["missing_fields"] == ["training_log"]
+    assert result["missing_fields"] == ["training_log", "wellbeing_log"]
     model.assert_not_awaited()
 
 

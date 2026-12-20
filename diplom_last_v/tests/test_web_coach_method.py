@@ -58,7 +58,7 @@ def test_weekly_notes_are_saved_with_report_and_do_not_leak_into_next_request(si
     assert context['request_notes'] == notes.strip() and 'Общая методика' in context['coach_method']
     assert page.context['analyses'][0]['payload']['request_notes'] == notes.strip()
     assert '<textarea name="request_notes"' in page.text
-    assert 'в эту неделю занятия дома"></textarea>' in page.text  # new requests start with a blank field
+    assert 'как менялась усталость после занятий"></textarea>' in page.text
     with store.connection() as db:
         base = db.execute('SELECT * FROM athletes WHERE id=1').fetchone()
         assert notes.strip() not in store.snapshot(db, base, store.today())['coach_method']

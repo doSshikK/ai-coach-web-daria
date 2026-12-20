@@ -156,6 +156,13 @@ ALTER TABLE checkins ADD COLUMN IF NOT EXISTS pain_location TEXT NOT NULL DEFAUL
 ALTER TABLE checkins ADD COLUMN IF NOT EXISTS pain_intensity INTEGER CHECK (pain_intensity BETWEEN 1 AND 10);
 ALTER TABLE checkins ADD COLUMN IF NOT EXISTS pulse INTEGER CHECK (pulse BETWEEN 1 AND 300);
 INSERT INTO web_schema_migrations (version) VALUES (9) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS athlete_measurements (
+    athlete_id BIGINT NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    metrics JSONB NOT NULL CHECK (jsonb_typeof(metrics) = 'object'),
+    PRIMARY KEY (athlete_id, day)
+);
+INSERT INTO web_schema_migrations (version) VALUES (10) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS legacy_imports (
     source_hash TEXT PRIMARY KEY,
     counts JSONB NOT NULL,
@@ -288,12 +295,12 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
     checkins = [
         dict(row) for row in db.execute(
             """SELECT date, fatigue, sleep_quality, pain,
-                      NULLIF(pain_location, '') AS pain_location, pain_intensity
+                      NULLIF(pain_location, '') AS pain_location, pain_intensity, pulse
                FROM checkins WHERE athlete_id = %s AND date BETWEEN %s AND %s ORDER BY date""", args,
         )
     ]
     for record in checkins:
-        for key in ('pain_location', 'pain_intensity'):
+        for key in ('pain_location', 'pain_intensity', 'pulse'):
             if record.get(key) is None:
                 record.pop(key, None)
     plan = [
@@ -306,11 +313,12 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
     ]
     previous_plan = db.execute(
         """SELECT date, title, minutes, instructions, prescription FROM workouts
-           WHERE athlete_id = %s AND publication_state IN ('legacy','sent') AND date BETWEEN %s AND %s
+           WHERE athlete_id = %s AND publication_state IN ('legacy','sent') AND date <= %s
            ORDER BY date DESC, id DESC LIMIT 8""",
-        (athlete['id'], (end - timedelta(days=27)).isoformat(), end.isoformat()),
+        (athlete['id'], end.isoformat()),
     ).fetchall()
     recovery = next((session for session in plan if session["recovery_title"]), None)
+    history = measurement_history(db, athlete["id"], end)
     rest = athlete.get("min_rest_days", 0)
     adjacent = db.execute(
         """SELECT date FROM workouts WHERE athlete_id = %s AND publication_state IN ('legacy','sent')
@@ -334,6 +342,7 @@ def snapshot(db: psycopg.Connection, athlete: dict, end: date) -> dict:
         "analysis_date": end.isoformat(),
         "training_log": journal,
         "wellbeing_log": checkins,
+        **({"measurement_history": history} if history else {}),
         "current_plan": plan,
         **({'previous_plan': previous_plan} if previous_plan else {}),
         "adjacent_sessions": adjacent,
@@ -372,23 +381,59 @@ def record_intake_change(db, previous, account_role):
         )
 
 
-def measurement_progress(db, athlete):
-    labels = {'weight_kg': 'Вес', **BODY_CIRCUMFERENCES}
-    values_by_day = {key: {} for key in labels}
+MEASUREMENT_LABELS = {'weight_kg': 'Вес', **BODY_CIRCUMFERENCES}
+
+
+def measurement_series(db, athlete_id):
+    values_by_day = {key: {} for key in MEASUREMENT_LABELS}
     versions = db.execute(
         """SELECT saved_at, previous->'training_profile' AS previous, current->'training_profile' AS current
-           FROM athlete_intake_versions WHERE athlete_id = %s ORDER BY id""", (athlete['id'],),
+           FROM athlete_intake_versions WHERE athlete_id = %s ORDER BY id""", (athlete_id,),
     )
     tz = timezone()
     for version in versions:
         before, after = version['previous'] or {}, version['current'] or {}
         day = datetime.fromtimestamp(version['saved_at'], tz).date()
-        for key in labels:
+        for key in MEASUREMENT_LABELS:
             value = after.get(key)
             if isinstance(value, (int, float)) and value != before.get(key):
                 values_by_day[key][day] = value
+    for row in db.execute("SELECT day, metrics FROM athlete_measurements WHERE athlete_id = %s ORDER BY day", (athlete_id,)):
+        day = date.fromisoformat(row['day'])
+        for key, value in row['metrics'].items():
+            values_by_day[key][day] = value
+    return values_by_day
+
+
+def measurement_history(db, athlete_id, end):
+    history = {}
+    for key, series in measurement_series(db, athlete_id).items():
+        entries = sorted((day, value) for day, value in series.items() if day <= end)
+        if len(entries) > 12:
+            baseline = next((entry for entry in entries[:-11] if (end - entry[0]).days <= 90), entries[-12])
+            entries = [baseline, *entries[-11:]]
+        if entries:
+            history[key] = [{"date": day.isoformat(), "value": value} for day, value in entries]
+    return history
+
+
+def save_measurements(db, athlete, day, metrics):
+    db.execute(
+        """INSERT INTO athlete_measurements (athlete_id, day, metrics) VALUES (%s, %s, %s)
+           ON CONFLICT (athlete_id, day) DO UPDATE SET metrics = athlete_measurements.metrics || EXCLUDED.metrics""",
+        (athlete['id'], day, Jsonb(metrics)),
+    )
+    history = measurement_series(db, athlete['id'])
+    latest = {key: value for key, value in metrics.items() if day == max(history[key])}
+    if latest:
+        db.execute("UPDATE athletes SET training_profile = training_profile || %s WHERE id = %s",
+                   (Jsonb(latest), athlete['id']))
+
+
+def measurement_progress(db, athlete):
+    values_by_day = measurement_series(db, athlete['id'])
     progress = []
-    for key, label in labels.items():
+    for key, label in MEASUREMENT_LABELS.items():
         current = athlete['training_profile'].get(key)
         entries = sorted(values_by_day[key].items())
         if not entries and current is None:
@@ -413,10 +458,22 @@ def fingerprint(week: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def report_week(week: dict, athlete: dict, result: dict) -> dict:
-    if 'base_method' not in result:
-        return week
-    return {**week, 'coach_method': combine_method(result['base_method'], athlete['coach_method'])}
+def report_week(db: psycopg.Connection, week: dict, athlete: dict, result: dict) -> dict:
+    if result.get('base_method') is not None:
+        week = {**week, 'coach_method': combine_method(result['base_method'], athlete['coach_method'])}
+    if result.get('requested_minutes') is not None:
+        minutes = result['requested_minutes']
+        week = {**week, 'session_minutes': minutes, 'hard_limits': {**week['hard_limits'], 'max_session_minutes': minutes}}
+    if result.get('workout_date'):
+        day = date.fromisoformat(result['workout_date'])
+        rest = timedelta(days=week['hard_limits']['min_rest_days'])
+        adjacent = db.execute(
+            """SELECT date FROM workouts WHERE athlete_id = %s AND publication_state IN ('legacy','sent')
+               AND date BETWEEN %s AND %s ORDER BY date, id""",
+            (athlete['id'], (day - rest).isoformat(), (day + rest).isoformat()),
+        ).fetchall()
+        week = {**week, 'workout_date': day.isoformat(), 'adjacent_sessions': adjacent}
+    return week
 
 
 def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
@@ -440,12 +497,18 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
            ORDER BY needs_attention DESC NULLS LAST, lower(a.name), a.id""",
         ((end - timedelta(days=6)).isoformat(), today, coach_id),
     ).fetchall()
-    latest = {row["athlete_id"]: row for row in db.execute(
-        """SELECT DISTINCT ON (n.athlete_id) n.athlete_id, n.id, n.review, n.snapshot_hash,
-                  n.result->>'status' AS status, n.result->>'base_method' AS base_method
+    latest = {}
+    for row in db.execute(
+        """SELECT DISTINCT ON (n.athlete_id, COALESCE(n.result->>'kind', 'analysis'))
+                  n.athlete_id, n.id, n.review, n.snapshot_hash, n.result->>'status' AS status,
+                  n.result->>'base_method' AS base_method, n.result->>'workout_date' AS workout_date,
+                  (n.result->>'requested_minutes')::integer AS requested_minutes,
+                  COALESCE(n.result->>'kind', 'analysis') AS kind
            FROM analyses n JOIN athletes a ON a.id = n.athlete_id
-           WHERE a.coach_account_id = %s ORDER BY n.athlete_id, n.id DESC""", (coach_id,),
-    )}
+           WHERE a.coach_account_id = %s
+           ORDER BY n.athlete_id, COALESCE(n.result->>'kind', 'analysis'), n.id DESC""", (coach_id,),
+    ):
+        latest.setdefault(row["athlete_id"], []).append(row)
     changed_intakes = {
         row['athlete_id'] for row in db.execute(
             """SELECT DISTINCT v.athlete_id FROM athlete_intake_versions v
@@ -473,15 +536,17 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
     pending = 0
     for athlete in athletes:
         athlete["next_session"] = next_sessions.get(athlete["id"])
-        analysis = latest.get(athlete["id"])
-        fresh = False
-        if analysis and analysis["review"] == "pending":
+        reports = [report for report in latest.get(athlete["id"], []) if report["review"] == "pending"]
+        if reports:
             week = snapshot(db, athlete, end)
-            saved_method = {} if analysis['base_method'] is None else {'base_method': analysis['base_method']}
-            fresh = analysis["snapshot_hash"] == fingerprint(report_week(week, athlete, saved_method))
-        athlete["pending_draft"] = bool(fresh and analysis["status"] == "draft_ready") if analysis else False
-        pending += int(athlete["pending_draft"])
+            for report in reports:
+                report["fresh"] = report["snapshot_hash"] == fingerprint(report_week(db, week, athlete, report))
+        ready = [report for report in reports if report["fresh"] and report["status"] == "draft_ready"]
+        analysis = max(ready or reports, key=lambda report: report["id"], default=None)
+        athlete["pending_analysis"] = any(report["kind"] == "analysis" for report in ready)
+        pending += len(ready)
         base = f"/athletes/{athlete['id']}"
+        report_url = f"{base}?tab={analysis['kind']}#analysis-{analysis['id']}" if analysis else ""
         task = None
         if athlete["needs_attention"]:
             reason = ("Отмечена боль или дискомфорт" if athlete["alert_pain"] else
@@ -491,18 +556,21 @@ def coach_dashboard(db: psycopg.Connection, coach_id: int, end: date) -> dict:
                     base + f"?tab=journal#checkin-{athlete['alert_date']}", "warning")
         elif athlete['id'] in changed_intakes:
             task = ("Анкета изменена", "Проверьте, нужно ли пересмотреть план", base + "#profile-settings", "neutral")
-        elif athlete.get('training_paused'):
+        elif athlete.get('training_paused') and (not analysis or analysis["kind"] == "plan"):
             continue
-        elif athlete["pending_draft"]:
-            task = ("Проверить черновик ИИ", "План ждёт вашего решения", base + "?tab=analysis", "positive")
-        elif analysis and analysis["review"] == "pending" and not fresh:
-            task = ("Обновить анализ", "Данные или период разбора изменились", base + "?tab=analysis", "neutral")
-        elif analysis and analysis["review"] == "pending" and analysis["status"] == "review_required":
-            task = ("Проверить заметки", "Агент передал решение тренеру", base + "?tab=analysis", "warning")
+        elif ready and analysis["kind"] == "plan":
+            task = ("Проверить черновик ИИ", "План ждёт вашего решения", report_url, "positive")
+        elif ready:
+            task = ("Посмотреть анализ ИИ", "Разбор журнала готов", report_url, "positive")
+        elif analysis and not analysis["fresh"]:
+            title = "Обновить черновик" if analysis["kind"] == "plan" else "Обновить анализ"
+            task = (title, "Данные или период изменились", report_url, "neutral")
+        elif analysis and analysis["status"] == "review_required":
+            task = ("Проверить заметки", "Агент передал решение тренеру", report_url, "warning")
         elif not athlete["active"]:
             task = ("Пригласить спортсмена", "Кабинет ещё не активирован", base, "neutral")
         elif not athlete["next_session"]:
-            task = ("Подготовить план", "На ближайшие дни нет занятий", base + "?tab=analysis", "neutral")
+            task = ("Подготовить план", "На ближайшие дни нет занятий", base + "?tab=plan#ai-plan", "neutral")
         elif athlete["last_checkin"] != today:
             task = ("Посмотреть журнал", "Сегодня ещё нет отметки самочувствия", base + "?tab=journal", "neutral")
         if task:

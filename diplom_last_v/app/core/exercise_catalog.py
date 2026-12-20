@@ -1,4 +1,4 @@
-"""Small, explicit exercise vocabulary; prescriptions are individual, not catalogue defaults."""
+"""Exercise definitions and compatibility checks for the catalogue and additional exercises."""
 
 import re
 
@@ -41,7 +41,7 @@ def equipment_from_text(text, *, unavailable=False):
     normalized=text.lower().replace('ё','е')
     aliases={'dumbbells':r'гантел\w*', 'barbell':r'штанг\w*|гриф\w*',
              'bench':r'скам\w*', 'cables':r'кроссовер\w*|блочн\w*\s+(?:тренажер\w*|рам\w*|станци\w*)|тягов\w*\s+блок\w*',
-             'machines':r'силов\w*\s+тренажер\w*', 'bands':r'резин\w*|эластичн\w*\s+лент\w*|эспандер\w*',
+             'machines':r'силов\w*\s+тренажер\w*', 'bands':r'резин\w*|лент(?:а|ы|у|ой|е|ами|ах)?|эспандер\w*',
              'bike':r'велосипед\w*|велотренажер\w*', 'treadmill':r'бегов\w*\s+дорожк\w*',
              'board':r'плавательн\w*\s+доск\w*|доск\w*\s+для\s+плаван\w*', 'pool':r'бассейн\w*',
              'kettlebell':r'гиря|гири|гирю|гирь\w*', 'pullup_bar':r'турник\w*', 'suspension':r'trx|петл\w*'}
@@ -127,7 +127,7 @@ def exercise_places(exercise, by_place):
     return [
         place for place, equipment in by_place.items()
         if set(exercise['equipment']) <= equipment
-        and (exercise['id'] != 'easy_run' or place == 'outdoors' or 'treadmill' in equipment)
+        and (not requires_running_space(exercise) or place == 'outdoors' or 'treadmill' in equipment)
     ]
 
 
@@ -190,11 +190,35 @@ CATALOG = [
  item('kb_goblet_squat','Приседание с гирей у груди','reps',('legs','glutes','muscle_gain'), 'Держите гирю у груди, приседайте до контролируемой глубины, сохраняя опору на всю стопу.',('kettlebell',),tags=('knee_flexion',)),
  item('supported_pullup','Подтягивания с опорой ногами','reps',('back','muscle_gain'), 'Используйте надёжный турник доступной высоты. Помогайте ногами с устойчивой опоры, тяните локти вниз, без раскачивания.',('pullup_bar','bench'),tags=('overhead',)),
  item('suspension_row','Тяга корпуса на петлях','reps',('back','whole_body','muscle_gain'), 'Проверьте крепление петель. Корпус прямой, тяните грудь к рукоятям, локти назад. Угол наклона подберите по усилию.',('suspension',)),
+ item('band_clamshell','Ракушка с мини-лентой','reps',('glutes','legs'), 'Лягте на бок, согнув колени. Стопы вместе. Поднимайте верхнее колено без разворота таза.',('bands',),sides=2),
+ item('step_up','Зашагивание на платформу','reps',('legs','glutes','muscle_gain'), 'Поставьте всю стопу на устойчивую невысокую платформу. Поднимитесь, плавно разгибая опорную ногу, и спуститесь подконтрольно.',('bench',),tags=('knee_flexion',),sides=2),
+ item('side_plank','Боковая планка','time',('core','whole_body'), 'Расположите локоть под плечом. Удерживайте таз на линии корпуса и дышите ровно.',sides=2),
+ item('pushup','Отжимания от пола','reps',('whole_body','muscle_gain'), 'Держите корпус ровно. Сгибайте локти подконтрольно и отталкивайтесь ладонями без рывка.'),
+ item('run_mobility','Динамическая разминка перед бегом','time',('legs', 'endurance'),
+      'Чередуйте плавные перекаты с пятки на носок, подъёмы колена и контролируемые махи ногой у опоры. Начинайте с небольшой амплитуды.'),
+ item('treadmill_easy','Ходьба на беговой дорожке','time',('legs', 'endurance'),
+      'Держите удобный темп. На разминке постепенно увеличивайте темп, в заминке плавно снижайте его.',('treadmill',),activity='running'),
+ item('treadmill_run','Бег на дорожке','time',('endurance',),
+      'Начните с удобной скорости и сохраняйте ровный шаг. Регулируйте скорость по заданному усилию.',('treadmill',),activity='running',tags=('impact',)),
+ item('easy_pedal','Лёгкое педалирование','time',('legs', 'endurance'),
+      'Крутите педали с небольшим сопротивлением. На разминке плавно набирайте ритм, в заминке постепенно снижайте темп.',('bike',),activity='cycling'),
+ item('lower_mobility','Подвижность таза и голеностопа','time',('legs', 'glutes'),
+      'Поочерёдно переносите колено вперёд над стопой и выполняйте плавные отведения бедра у опоры. Сохраняйте контроль корпуса.'),
+ item('hip_reset','Мягкая подвижность таза лёжа','time',('glutes', 'core', 'flexibility'),
+      'Лягте на спину, согните ноги. Плавно опускайте колени поочерёдно в стороны в небольшой комфортной амплитуде.'),
+ item('ankle_reset','Подвижность голеностопа после нагрузки','time',('legs', 'flexibility'),
+      'Сидя поочерёдно тяните стопу к себе и от себя, затем выполните плавные круги стопами без усилия.'),
+ item('upper_reset','Мягкая подвижность плеч и грудного отдела','time',('back', 'flexibility'),
+      'Опустите плечи, выполните небольшие круги плечами и плавные повороты грудной клетки. Дышите ровно.'),
 ]
 BY_ID = {entry['id']:entry for entry in CATALOG}
 
 
-def eligible(profile):
+def requires_running_space(exercise):
+    return exercise['activity'] == 'running' and 'impact' in exercise['tags']
+
+
+def eligible(profile, exercises=CATALOG):
     equipment = available_equipment(profile)
     places = selected_places(profile)
     excluded = set(profile.get('excluded_movements', []))
@@ -223,11 +247,11 @@ def eligible(profile):
         return any(phrase in name or name in phrase for phrase in exclusion_phrases)
 
     return [
-        exercise for exercise in CATALOG
+        exercise for exercise in exercises
         if exercise['activity'] in activities
         and set(exercise['equipment']) <= equipment
         and not excluded.intersection(exercise['tags'])
-        and (exercise['id'] != 'easy_run' or 'outdoors' in places or 'treadmill' in equipment)
+        and (not requires_running_space(exercise) or 'outdoors' in places or 'treadmill' in equipment)
         and not excludes_name(exercise)
     ]
 

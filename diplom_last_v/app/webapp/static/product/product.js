@@ -55,6 +55,67 @@ document.addEventListener("invalid", event => {
   }
 }, true);
 window.addEventListener("hashchange", openLinkedDetails);
+const workoutDate = document.querySelector("#single-workout-date");
+const workoutCalendar = document.querySelector("[data-workout-calendar]");
+if (workoutDate && workoutCalendar) {
+  const monthLabel = workoutCalendar.querySelector("[data-calendar-month]");
+  const days = workoutCalendar.querySelector("[data-calendar-days]");
+  const previous = workoutCalendar.querySelector("[data-month-change='-1']");
+  const next = workoutCalendar.querySelector("[data-month-change='1']");
+  const monthFormat = new Intl.DateTimeFormat("ru", {month: "long", year: "numeric", timeZone: "UTC"});
+  const dayFormat = new Intl.DateTimeFormat("ru", {dateStyle: "full", timeZone: "UTC"});
+  function selectedMonth() {
+    const value = workoutDate.value;
+    const day = value >= workoutDate.min && value <= workoutDate.max ? value : workoutDate.min;
+    return new Date(`${day.slice(0, 7)}-01T00:00:00Z`);
+  }
+  let month = selectedMonth();
+  function drawMonth() {
+    const year = month.getUTCFullYear();
+    const index = month.getUTCMonth();
+    const last = new Date(Date.UTC(year, index + 1, 0));
+    const iso = day => day.toISOString().slice(0, 10);
+    monthLabel.textContent = monthFormat.format(month);
+    previous.disabled = workoutDate.min.slice(0, 7) >= iso(month).slice(0, 7);
+    next.disabled = workoutDate.max.slice(0, 7) <= iso(month).slice(0, 7);
+    days.replaceChildren();
+    for (const weekday of ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]) {
+      const label = document.createElement("span");
+      label.textContent = weekday;
+      days.append(label);
+    }
+    for (let gap = 0; gap < (month.getUTCDay() + 6) % 7; gap++) days.append(document.createElement("span"));
+    for (let number = 1; number <= last.getUTCDate(); number++) {
+      const day = new Date(Date.UTC(year, index, number));
+      const value = iso(day);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button secondary compact";
+      button.textContent = number;
+      button.setAttribute("aria-label", dayFormat.format(day));
+      button.setAttribute("aria-pressed", String(value === workoutDate.value));
+      button.disabled = value < workoutDate.min || value > workoutDate.max;
+      button.addEventListener("click", () => {
+        workoutDate.value = value;
+        workoutDate.dispatchEvent(new Event("change", {bubbles: true}));
+        workoutCalendar.open = false;
+        workoutCalendar.querySelector("summary").focus();
+      });
+      days.append(button);
+    }
+  }
+  for (const button of [previous, next]) {
+    button.addEventListener("click", () => {
+      month.setUTCMonth(month.getUTCMonth() + Number(button.dataset.monthChange));
+      drawMonth();
+    });
+  }
+  workoutDate.addEventListener("change", () => {
+    month = selectedMonth();
+    drawMonth();
+  });
+  drawMonth();
+}
 document.addEventListener("click", event => {
   for (const menu of document.querySelectorAll(".profile-menu[open]")) {
     if (!menu.contains(event.target)) menu.open = false;
@@ -276,9 +337,17 @@ for (const editor of document.querySelectorAll('[data-program-editor]')) {
   const rows=editor.querySelector('[data-program-rows]');
   const enabled=editor.querySelector('[data-program-enabled]');
   const hidden=editor.querySelector('[name=prescription_json]');
+  function exerciseMode(row) {
+    const selector=row.querySelector('[data-exercise-id]');
+    return selector.value==='custom'
+      ? row.querySelector('[data-custom-mode]').value
+      : selector.selectedOptions[0]?.dataset.mode;
+  }
   function updateRow(row) {
-    const option=row.querySelector('[data-exercise-id]').selectedOptions[0];
-    const mode=option?.dataset.mode;
+    const custom=row.querySelector('[data-custom-exercise]');
+    custom.hidden=row.querySelector('[data-exercise-id]').value!=='custom';
+    custom.disabled=custom.hidden;
+    const mode=exerciseMode(row);
     const volume=row.querySelector('[data-volume]');
     row.querySelector('[data-volume-label]').textContent=({reps:'Повторы на подход / сторону',time:'Секунд на подход / сторону',distance:'Метров за отрезок'})[mode]||'Объём';
     volume.step=mode==='distance'?'25':'1';
@@ -288,12 +357,28 @@ for (const editor of document.querySelectorAll('[data-program-editor]')) {
   function serialize() {
     hidden.value=enabled.checked?JSON.stringify([...rows.querySelectorAll('[data-program-row]')].map(row=>{
       const selector=row.querySelector('[data-exercise-id]');
-      const mode=selector.selectedOptions[0]?.dataset.mode;
+      const mode=exerciseMode(row);
       const amount=Number(row.querySelector('[data-volume]').value);
-      return {exercise_id:selector.value,phase:row.querySelector('[data-phase]').value,
+      const entry={exercise_id:selector.value,phase:row.querySelector('[data-phase]').value,
         sets:Number(row.querySelector('[data-sets]').value),repetitions:mode==='reps'?amount:null,
         work_seconds:mode==='time'?amount:null,distance_m:mode==='distance'?amount:null,
         rest_seconds:Number(row.querySelector('[data-rest]').value),effort:Number(row.querySelector('[data-effort]').value)};
+      if (selector.value==='custom') {
+        const definition=JSON.parse(row.querySelector('[data-custom-exercise]').dataset.definition);
+        const name=row.querySelector('[data-custom-name]').value.trim();
+        const activity=row.querySelector('[data-custom-activity]').value;
+        const sameExercise=name===definition.name && activity===definition.activity && mode===definition.mode;
+        entry.custom_exercise={
+          name,mode,activity,
+          technique:row.querySelector('[data-custom-technique]').value.trim(),
+          equipment:[...row.querySelector('[data-custom-equipment]').selectedOptions].map(option=>option.value),
+          unilateral:row.querySelector('[data-custom-unilateral]').checked,
+          targets:sameExercise?definition.targets:[],
+          movement_tags:sameExercise?definition.movement_tags:[],
+          movement_pattern:sameExercise?definition.movement_pattern:'other'
+        };
+      }
+      return entry;
     })):'';
     for (const control of rows.querySelectorAll('input,select')) control.disabled=!enabled.checked;
     const focus=editor.querySelector('[name=prescription_focus]');focus.required=enabled.checked;
@@ -304,7 +389,9 @@ for (const editor of document.querySelectorAll('[data-program-editor]')) {
   editor.addEventListener('input',serialize);
   editor.querySelector('[data-add-exercise]').addEventListener('click',()=>{
     if(rows.querySelectorAll('[data-program-row]').length>=12)return;
-    rows.append(editor.querySelector('template').content.cloneNode(true));enabled.checked=true;serialize();
+    const clone=editor.querySelector('[data-program-template]').content.cloneNode(true);
+    updateRow(clone.querySelector('[data-program-row]'));
+    rows.append(clone);enabled.checked=true;serialize();
   });
   rows.addEventListener('click',event=>{if(event.target.closest('[data-remove-exercise]')){event.target.closest('[data-program-row]').remove();serialize();}});
   for(const row of rows.querySelectorAll('[data-program-row]'))updateRow(row);

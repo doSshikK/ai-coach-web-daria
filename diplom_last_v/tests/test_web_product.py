@@ -302,9 +302,9 @@ def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signe
     assert coach.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 409
     model.side_effect = ValueError("Invalid model JSON")
     failed = coach.post(f"{profile}/analysis", data={"request_notes": "Сохранить знакомые упражнения"})
-    assert failed.status_code == 503 and "ИИ не вернул корректный черновик" in failed.text
+    assert failed.status_code == 503 and "Не удалось получить анализ" in failed.text
     assert "Сохранить знакомые упражнения</textarea>" in failed.text
-    assert "Invalid model JSON" not in failed.text and ">Проверить план</button>" in failed.text
+    assert "Invalid model JSON" not in failed.text and ">Запустить анализ</button>" in failed.text
     assert "Интервалы" in athlete.get(f"{profile}?tab=plan").text
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) AS count FROM analyses").fetchone()["count"] == 1
@@ -396,7 +396,7 @@ def test_dashboard_counts_only_fresh_drafts_and_owned_workouts(signed_in,monkeyp
     coach.post(profile+'/analysis')
     page=coach.get('/')
     assert page.context['summary']=={'athletes':1,'today_sessions':0,'today_checkins':1,'pending_drafts':1}
-    assert 'Проверить черновик ИИ' in page.text and 'Интервалы' in page.text
+    assert 'Посмотреть анализ ИИ' in page.text and 'Интервалы' in page.text
     with BrowserClient(product.app,base_url='http://localhost') as other:
         other.post('/register',data={'name':'Петров Иван','login':'private-coach','password':'private-coach-passphrase'})
         foreign=other.post('/athletes',data={'name':'Секретный Спортсмен','sport':'Бег','goal':'Форма'}).url.path

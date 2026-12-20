@@ -1,0 +1,197 @@
+{% set planning = tab == 'plan' %}
+<div class="work-grid analysis-grid{% if planning %} ai-plan-workspace{% endif %}"{% if planning %} id="ai-plan"{% endif %}>
+  <section class="panel form-panel action-panel">
+    {% set retry = request.state.analysis_retry|default({}) %}
+    <h2>{{ 'План с ИИ' if planning else 'Анализ тренировок и самочувствия' }}</h2>
+    {% if planning %}
+    <p>Занятий в неделю · {{ athlete.sessions_per_week }}</p>
+    <div class="ai-links">
+      <a class="text-link" href="/athletes/{{ athlete.id }}?tab=overview#profile-settings">{{ 'Анкета' if intake_ready else 'Заполнить анкету' }}</a>
+      <a class="text-link" href="/settings#method-settings">Методика</a>
+      <a class="text-link" href="/exercises">Упражнения</a>
+    </div>
+    {% else %}
+    <p>За последние 7 дней · отчётов о тренировках {{ week.training_log|length }} · отметок самочувствия {{ week.wellbeing_log|length }}</p>
+    {% if week.measurement_history %}<p>В анализ войдёт история веса и обхватов.</p>{% endif %}
+    <a class="text-link" href="?tab=journal">Открыть журнал</a>
+    {% endif %}
+    {% if retry %}<p class="analysis-state-message" role="alert">{% if retry.quota %}Сервис ИИ достиг лимита запросов. Попробуйте позже.{% elif planning %}ИИ не вернул корректный черновик. Попробуйте ещё раз.{% else %}Не удалось получить анализ. Попробуйте ещё раз.{% endif %}</p>{% endif %}
+    {% if planning and athlete.training_paused %}
+    <p class="help">Снимите паузу в обзоре спортсмена, чтобы составить план.</p>
+    {% else %}
+    <form method="post" action="/athletes/{{ athlete.id }}/analysis" class="stack" data-async-label="{{ 'ИИ готовит черновик…' if planning else 'Анализируем журнал…' }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <details class="optional"{% if retry.notes %} open{% endif %}>
+        <summary>{{ 'Указания на неделю' if planning else 'Что проверить' }}</summary>
+        <label><span class="visually-hidden">{{ 'Указания на неделю' if planning else 'Что проверить' }}</span><textarea name="request_notes" rows="2" maxlength="1600" placeholder="{{ 'Например: в эту неделю занятия дома' if planning else 'Например: как менялась усталость после занятий' }}">{{ retry.notes or '' }}</textarea></label>
+      </details>
+      {% if planning %}
+      {% set last_minutes = analyses[0].payload.requested_minutes|default(none) if analyses else none %}
+      <label>Длительность тренировки, мин<input name="requested_minutes" type="number" min="1" max="600"
+        value="{{ (retry.requested_minutes if retry else last_minutes) or week.hard_limits.max_session_minutes }}"></label>
+      <div class="analysis-buttons">
+        <button class="button primary" type="submit" name="mode" value="plan" data-async-label="ИИ составляет план…">Составить план с ИИ</button>
+      </div>
+      {% if week.current_plan %}<a class="text-link" href="?tab=analysis">Проанализировать текущий план</a>{% endif %}
+      {% set last_date = analyses[0].payload.workout_date|default('', true) if analyses else '' %}
+      {% set selected_date = (retry.workout_date or '') if retry else (last_date if today <= last_date <= last_plannable else '') %}
+      <div class="stack">
+          <label>Дата одной тренировки<input id="single-workout-date" name="workout_date" type="date"
+            min="{{ today }}" max="{{ last_plannable }}" value="{{ selected_date }}"></label>
+          <details class="optional" data-workout-calendar>
+            <summary>Открыть календарь</summary>
+            <div class="workout-date-calendar">
+              <div class="calendar-controls">
+                <button class="button secondary compact" type="button" data-month-change="-1" aria-label="Предыдущий месяц">←</button>
+                <strong data-calendar-month aria-live="polite"></strong>
+                <button class="button secondary compact" type="button" data-month-change="1" aria-label="Следующий месяц">→</button>
+              </div>
+              <div class="workout-date-grid" data-calendar-days></div>
+            </div>
+          </details>
+          <p class="help">Если оставить дату пустой, ИИ подберёт день в ближайшие 7 дней.</p>
+          <div class="analysis-buttons"><button class="button secondary" type="submit" name="mode" value="single" data-async-label="ИИ составляет тренировку…">Составить одну тренировку</button></div>
+      </div>
+      {% else %}
+      <div class="analysis-buttons"><button class="button primary" type="submit" name="mode" value="analysis">Запустить анализ</button></div>
+      {% endif %}
+    </form>
+    {% endif %}
+  </section>
+  <section class="analysis-results" aria-label="{{ 'Черновики плана' if planning else 'Результаты анализа' }}">
+    {% for item in analyses %}
+    {% if loop.index == 2 %}
+    <details class="optional analysis-history"><summary>Предыдущие результаты ({{ analyses|length - 1 }})</summary>
+    {% endif %}
+    {% set data = item.payload %}
+    {% set has_changes = data.draft_sessions or data.draft_adjustments %}
+    <article class="panel analysis-card form-panel" id="analysis-{{ item.id }}">
+      <div class="analysis-card-top">
+        <span class="status {{ 'review_required' if item.blocked_reason or (data.health_review and item.review == 'pending') else data.status }}">{{ {'approved': 'Утверждено', 'declined': 'Отклонено', 'acknowledged': 'Просмотрено'}[item.review] if item.review != 'pending' else item.blocked_title if item.blocked_reason else 'Проверка тренером' if data.health_review else {'draft_ready': 'Черновик готов' if has_changes else 'Анализ готов', 'review_required': 'Проверка тренером', 'needs_input': 'Нужны данные'}[data.status] }}</span>
+        <span class="meta">{{ item.created_at|stamp }}</span>
+      </div>
+      {% if item.blocked_reason %}<div class="analysis-state-message" role="note">{{ item.blocked_message }}</div>{% endif %}
+      {% if data.draft_sessions %}
+      <h2>{{ 'Черновик тренировки' if data.single_workout else 'План на 7 дней' }}</h2>
+      {% else %}
+      <p class="profile-sport">{{ 'Одна тренировка' if data.single_workout else 'План недели' if data.kind == 'plan' else 'Разбор недели' }}{% if data.workout_date %} · {{ data.workout_date|day }}{% endif %}</p>
+      <h2>{{ data.summary }}</h2>
+      {% endif %}
+      {% if data.request_notes %}<details class="signal-evidence"><summary>Указания</summary><p class="record-note">{{ data.request_notes }}</p></details>{% endif %}
+      {% if data.health_review %}
+      <div class="analysis-state-message" role="note">
+        <strong>{{ data.health_review.title }}</strong>
+        {% if data.draft_sessions %}<p>Проверьте упражнения и нагрузку перед отправкой спортсмену.</p>{% endif %}
+        {% if data.health_review.triggers %}<p>Исключены движения, при которых отмечена боль.<br>{{ data.health_review.triggers|join(' · ') }}</p>{% endif %}
+        {% if data.health_review.notes %}<details><summary>Что указано в анкете и журнале</summary><ul>
+          {% for note in data.health_review.notes %}<li>{{ note }}</li>{% endfor %}
+        </ul></details>{% endif %}
+      </div>
+      {% elif data.method_check and data.method_check.status == 'manual' %}
+      <p class="analysis-state-message">{% if data.method_check.source == 'unavailable' %}Черновик готов. Автоматическая сверка с методикой недоступна, проверьте его перед отправкой.{% else %}Резервный черновик по анкете и каталогу. Проверьте его по своей методике.{% endif %}</p>
+      {% elif data.method_check %}<details class="signal-evidence"><summary>{{ 'Дополнительная проверка методики пройдена' if data.method_check.status == 'passed' else 'Нужно уточнить условия методики' }}</summary><ul class="analysis-list">{% for check in data.method_check.checks %}<li>{{ check|replace('max_session_minutes','лимит длительности')|replace('hard_limits','числовые ограничения')|replace('coach_method','методика тренера')|replace('planning_calendar','календарь') }}</li>{% endfor %}</ul><p class="help">Содержание сверено ИИ с условиями карточки. Окончательное решение принимает тренер.</p></details>{% endif %}
+      {% if data.signals %}<h3>Наблюдения</h3><ul class="analysis-list">{% for signal in data.signals %}<li>{{ signal.observation }}{% if signal.evidence %}<details class="signal-evidence"><summary>Записи, на которые опирается вывод</summary>{% for record in signal.evidence %}<p>{{ record.date|day }} · {% if record.metric is defined %}{{ measurement_labels[record.metric] }} · {{ '%g'|format(record.value)|replace('.', ',') }} {{ 'кг' if record.metric == 'weight_kg' else 'см' }}{% elif record.title is defined %}{{ record.title }} · {{ record.status }}{% if record.rpe is not none %} · RPE {{ record.rpe }}{% endif %}{% if record.notes %} · {{ record.notes }}{% endif %}{% else %}Усталость {{ record.fatigue }}/10 · сон {{ record.sleep_quality }}/10{% if record.pain %} · {{ record.pain }}{% endif %}{% endif %}</p>{% endfor %}</details>{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if data.plan_outline %}
+      {% if data.plan_goal %}<p>{{ data.plan_goal }}</p>{% endif %}
+      <ol class="ai-sessions">
+        {% for slot in data.plan_outline %}<li><div class="record-title">
+          {% if slot.date %}<time datetime="{{ slot.date }}">{{ slot.date|day }}</time>{% else %}<span>Дата уточняется</span>{% endif %}
+          <strong>{{ 'Проверка допустимой нагрузки' if loop.first else 'Занятие после согласования' }}</strong>
+          {% if slot.place %}<span class="badge neutral">{{ slot.place }}</span>{% endif %}
+        </div></li>{% endfor %}
+      </ol>
+      {% endif %}
+      {% if data.draft_sessions %}<ol class="ai-sessions">{% for session in data.draft_sessions %}<li><div class="record-title"><time>{{ session.date|day }}</time><strong>{{ session.title }}</strong><span class="badge neutral">{{ session.minutes }} мин</span></div>
+        {% if data.duration_target and session.minutes < data.duration_target.near_target_minutes %}
+        <p class="help">Ориентир {{ data.duration_target.minutes }} мин. {% if data.source == 'catalogue' and data.health_review %}Черновик короче из-за подбора упражнений с учётом жалоб и ограничения до {{ data.health_review.max_sets }} подходов на упражнение.{% else %}Проверьте расчётный объём и обоснование более короткого занятия.{% endif %}</p>
+        {% endif %}
+        {% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}<details class="signal-evidence"><summary>Почему это занятие</summary><p>{{ session.reason }}</p></details>
+        {% if item.can_approve and not athlete.training_paused and session.prescription %}
+        <details class="optional">
+          <summary>Редактировать черновик занятия</summary>
+          <form class="stack" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/sessions" data-async-label="Проверяем правки…">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="session_date" value="{{ session.date }}">
+            <input type="hidden" name="minutes" value="{{ session.minutes }}">
+            <label>Дата<input name="day" type="date" min="{{ today }}"{% if data.single_workout %} max="{{ last_plannable }}"{% endif %} value="{{ session.date }}" required></label>
+            <label>Название<input name="title" maxlength="100" value="{{ session.title }}" required></label>
+            {{ program_editor(session, data.health_review or none) }}
+            <button type="submit" class="button secondary">Сохранить правки</button>
+          </form>
+        </details>
+        {% if data.draft_sessions|length > 1 %}
+        <form method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/sessions" data-async-label="Проверяем правки…">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="session_date" value="{{ session.date }}">
+          <button type="submit" class="button secondary compact" name="remove" value="true">Убрать из черновика</button>
+        </form>
+        {% endif %}
+        {% endif %}
+      </li>{% endfor %}</ol>
+      {% if item.can_approve and not data.single_workout and not athlete.training_paused and data.draft_sessions|length < athlete.sessions_per_week %}
+      <details class="optional"><summary>Добавить занятие в черновик</summary>
+        <form class="stack" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/sessions" data-async-label="Проверяем правки…">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>Дата<input name="day" type="date" min="{{ today }}" required></label>
+          <label>Название<input name="title" maxlength="100" required></label>
+          {{ program_editor(health=data.health_review or none) }}
+          <button type="submit" class="button secondary">Добавить занятие</button>
+        </form>
+      </details>
+      {% endif %}
+      {% endif %}
+      {% if data.draft_adjustments %}<h3>Предложение по плану</h3><ul class="ai-sessions">{% for change in data.draft_adjustments %}<li>{% if change.previous_title %}<p class="help">{{ change.date|day }} · Было: {{ change.previous_title }}, {{ change.previous_minutes }} мин</p>{% endif %}<strong>{{ change.change }}</strong>{% if change.prescription %}{{ program_table(change.prescription) }}{% elif change.instructions %}<p class="record-note">{{ change.instructions }}</p>{% endif %}<p class="ai-reason">{{ change.reason }}</p></li>{% endfor %}</ul>{% endif %}
+      {% if data.questions and item.blocked_reason != 'plan_requirements' %}<h3>Что уточнить</h3><ul class="analysis-list">{% for question in data.questions %}<li>{{ question }}</li>{% endfor %}</ul>{% endif %}
+      {% if not planning and not data.questions and data.status == 'needs_input' and data.handoff %}<p class="help">{{ data.handoff.next_action }}</p>{% endif %}
+      {% if item.is_latest and 'schedule' in data.missing_fields|default([]) %}<p><a class="text-link" href="/athletes/{{ athlete.id }}?tab=overview#athlete-schedule">Настроить расписание</a></p>{% endif %}
+      {% if data.draft_edits %}<details class="signal-evidence"><summary>Правки тренера ({{ data.draft_edits|length }})</summary>
+        {% for edit in data.draft_edits %}<p class="record-note">{{ edit.saved_at|stamp }} · {% if edit.before %}{{ edit.before.date|day }} {{ edit.before.title }}{% endif %}{% if edit.before and edit.after %} → {% elif edit.before %} · убрано{% else %}Добавлено · {% endif %}{% if edit.after %}{{ edit.after.date|day }} {{ edit.after.title }}{% endif %}</p>{% endfor %}
+      </details>{% endif %}
+      {% if item.review == 'approved' %}<a class="text-link" href="/athletes/{{ athlete.id }}?tab=plan">Открыть план</a>{% endif %}
+      {% if item.review == 'pending' %}
+      <div class="analysis-decisions">
+      {% if item.is_latest and not item.blocked_reason and not athlete.training_paused and data.draft_sessions and not data.duration_target %}
+      <form method="post" action="/athletes/{{ athlete.id }}/analysis" data-async-label="Пересобираем черновик…">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="mode" value="{{ item.refresh_mode }}">
+        <input type="hidden" name="request_notes" value="{{ data.request_notes or '' }}">
+        {% if data.workout_date %}<input type="hidden" name="workout_date" value="{{ data.workout_date }}">{% endif %}
+        {% if data.requested_minutes %}<input type="hidden" name="requested_minutes" value="{{ data.requested_minutes }}">{% endif %}
+        <button class="button secondary" type="submit">Пересобрать под заданную длительность</button>
+      </form>
+      {% endif %}
+      {% if item.blocked_reason in ('stale', 'method', 'plan_requirements') %}
+        {% if data.workout_date and data.workout_date < today %}
+        <a class="button secondary" href="#single-workout-date">Выбрать новую дату</a>
+        {% else %}
+        <form method="post" action="/athletes/{{ athlete.id }}/analysis" data-async-label="Обновляем разбор…">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="mode" value="{{ item.refresh_mode }}">
+          <input type="hidden" name="request_notes" value="{{ data.request_notes or '' }}">
+          {% if data.workout_date %}<input type="hidden" name="workout_date" value="{{ data.workout_date }}">{% endif %}
+          {% if data.requested_minutes %}<input type="hidden" name="requested_minutes" value="{{ data.requested_minutes }}">{% endif %}
+          <button class="button primary" type="submit">{{ 'Обновить черновик недели' if item.refresh_mode == 'plan' else 'Обновить разбор' }}</button>
+        </form>
+        {% endif %}
+      {% elif item.blocked_reason == 'superseded' %}
+      <a class="button secondary" href="#analysis-{{ analyses[0].id }}">К последнему разбору</a>
+      {% endif %}
+      <form class="actions" method="post" action="/athletes/{{ athlete.id }}/analyses/{{ item.id }}/review">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if item.can_approve and not athlete.training_paused %}
+          {% if data.method_check.status == 'manual' %}<label class="checkbox"><input name="confirm_method" type="checkbox" value="true" required> {{ 'Проверил ограничения, упражнения и нагрузку по методике' if data.health_review else 'Проверил черновик по методике' }}</label>{% endif %}
+          <button class="button primary" type="submit" name="review" value="approved">{{ ('Отправить тренировку' if data.single_workout else 'Утвердить неделю') if data.draft_sessions else ('Утвердить замену' if data.draft_adjustments else 'Подтвердить план') }}</button>
+        {% endif %}
+        {% if data.status == 'draft_ready' and has_changes %}
+          <button class="button secondary" type="submit" name="review" value="declined" formnovalidate>Отклонить</button>
+        {% else %}
+          <button class="button secondary" type="submit" name="review" value="acknowledged">Отметить просмотренным</button>
+        {% endif %}
+      </form>
+      </div>
+      {% endif %}
+    </article>
+    {% if loop.last and not loop.first %}</details>{% endif %}
+    {% else %}<div class="panel empty-state">{{ 'Черновиков пока нет' if planning else 'Анализов пока нет' }}</div>{% endfor %}
+  </section>
+</div>
