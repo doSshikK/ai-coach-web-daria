@@ -414,6 +414,20 @@ def extend_program(program, week, elapsed, inventory):
                 work.rest_seconds += extra
                 elapsed += extra * breaks
                 changes.append(f"{spec['name']} · уточнён отдых между рабочими подходами.")
+
+    # For long fitness sessions, a short conditioning block can close the gap
+    # while keeping the strength volume within the experience-level limit.
+    remaining = floor - elapsed
+    if (target['minutes'] >= 75 and 300 <= remaining <= 945
+            and profile.get('activity', 'fitness') in ('auto', 'fitness')
+            and len(program.exercises) < 12 and 'easy_pedal' not in used
+            and eligible(profile, [BY_ID['easy_pedal']])
+            and exercise_places(BY_ID['easy_pedal'], compatible)):
+        conditioning = ExerciseSet(exercise_id='easy_pedal', phase='main', sets=1, repetitions=None,
+                                   work_seconds=remaining - 45, distance_m=None, rest_seconds=0, effort=3)
+        cooldown = next(index for index, work in enumerate(program.exercises) if work.phase == 'cooldown')
+        program.exercises.insert(cooldown, conditioning)
+        changes.append('Лёгкое педалирование · добавлен блок общей выносливости.')
     return changes
 
 
