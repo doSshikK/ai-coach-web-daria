@@ -24,6 +24,7 @@ PHASE_CHOICES = {
     'lower': (('lower_mobility', 'run_mobility'), ('hip_reset', 'ankle_reset')),
     'mixed': (('joint_warmup', 'lower_mobility', 'shoulder_warmup'), ('hip_reset', 'upper_reset')),
     'upper': (('shoulder_warmup',), ('upper_reset',)),
+    'glutes': (('glute_prep', 'lower_mobility'), ('glute_stretch', 'hip_reset')),
 }
 TIMED_PREPARATION = GENERIC_PHASE_EXERCISES | {key for phases in PHASE_CHOICES.values() for keys in phases for key in keys}
 Short = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=160)]
@@ -57,7 +58,7 @@ class CustomExercise(BaseModel):
     name: Title
     technique: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
     mode: Literal['reps', 'time', 'distance']
-    equipment: list[Literal[*EQUIPMENT]] = Field(max_length=5)
+    equipment: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]] = Field(max_length=5)
     activity: Literal[*ACTIVITIES]
     targets: list[Literal[*GOALS, 'core']] = Field(max_length=5)
     movement_tags: list[Literal[*MOVEMENTS]] = Field(max_length=len(MOVEMENTS))
@@ -73,7 +74,8 @@ class CustomExercise(BaseModel):
         tags = set(self.movement_tags)
         tags.update(tag for tag, pattern in MOVEMENT_NAMES.items()
                     if re.search(r'\b(?:' + pattern + ')', self.name, re.IGNORECASE))
-        equipment = set(self.equipment).union(equipment_from_name(self.name))
+        equipment = {key if key in EQUIPMENT else normalize_exclusion(key) for key in self.equipment}
+        equipment.update(equipment_from_name(self.name))
         if self.activity == 'swimming':
             equipment.add('pool')
         identifier = hashlib.sha256(f'{normalized}:{self.mode}'.encode()).hexdigest()[:24]
@@ -149,6 +151,8 @@ def phase_exercise(phase, main, allowed, seconds, *, generic=True, treadmill=Fal
         focus = 'cycling'
     elif 'running' in activities:
         focus = 'treadmill' if treadmill or any('treadmill' in spec['equipment'] for spec in main) else 'running'
+    elif sum('glutes' in spec['targets'] for spec in main) > len(main) / 2:
+        focus = 'glutes'
     elif targets.intersection({'glutes', 'legs', 'core'}):
         upper = any('back' in spec['targets'] and not {'glutes', 'legs'}.intersection(spec['targets'])
                     or spec.get('movement_pattern') in ('push', 'pull') for spec in main)
@@ -163,6 +167,11 @@ def phase_exercise(phase, main, allowed, seconds, *, generic=True, treadmill=Fal
     key = next((key for key in options if key in allowed), None)
     if key is None:
         return None
+    if key == 'glute_stretch':
+        sets = min(3, max(1, math.ceil(seconds / 90)))
+        return ExerciseSet(exercise_id=key, phase=phase, sets=sets, repetitions=None,
+                           work_seconds=max(20, min(45, math.ceil(seconds / (2 * sets)))),
+                           distance_m=None, rest_seconds=0, effort=2)
     return ExerciseSet(exercise_id=key, phase=phase, sets=1, repetitions=None,
                        work_seconds=max(10, min(seconds, 3600)), distance_m=None, rest_seconds=0, effort=2)
 
@@ -327,7 +336,7 @@ def extend_program(program, week, elapsed, inventory):
     target = duration_target(week)
     floor = (target['near_target_minutes'] - 1) * 60 + 1
     limit = target['minutes'] * 60
-    if elapsed >= floor or week.get('health_review') or not inventory:
+    if elapsed >= floor or week.get('health_review') or week.get('preserve_model_program') or not inventory:
         return []
     compatible = {
         place: equipment for place, equipment in inventory.items()
@@ -369,7 +378,7 @@ def extend_program(program, week, elapsed, inventory):
         targets.update(work.definition()['targets'])
     catalogue = [
         spec for spec in eligible(profile)
-        if spec['id'] not in used and spec['mode'] == 'reps' and targets.intersection(spec['targets'])
+        if spec['id'] not in used and spec['activity'] == 'fitness' and spec['mode'] == 'reps' and targets.intersection(spec['targets'])
         and exercise_places(spec, compatible)
     ]
     catalogue.sort(key=lambda spec: profile.get('primary_goal') not in spec['targets'])
@@ -391,7 +400,8 @@ def extend_program(program, week, elapsed, inventory):
             changes.append(f"{spec['name']} · добавлен рабочий блок по цели занятия.")
     if elapsed < floor and target['minutes'] >= 45:
         for work in program.exercises:
-            if work.phase == 'main' or work.exercise_id not in TIMED_PREPARATION or not work.work_seconds or work.sets != 1:
+            if (work.phase == 'main' or work.exercise_id not in TIMED_PREPARATION or not work.work_seconds
+                    or work.sets != 1 or stretching(work.definition())):
                 continue
             allotted = 540 if work.phase == 'warmup' else 360
             extra = max(0, min(allotted - work.work_seconds, floor - elapsed, limit - elapsed))
@@ -453,7 +463,7 @@ def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> 
     if week.get('health_review'):
         allowed.intersection_update(week['health_review']['exercise_ids'])
     main = [entry.definition() for entry in program.exercises if entry.phase == 'main']
-    inventory = equipment_by_place(profile)
+    inventory = equipment_by_place(profile, include_custom=True)
     declared = PLACE_MARKER.match(program.focus)
     places = [place for place in weekly_places(profile, week.get('request_notes', ''))
               if (not declared or location_label(declared[1]) == place)
@@ -462,10 +472,14 @@ def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> 
         inventory = {place: inventory[place] for place in places}
         allowed = {key for key in allowed if exercise_places(BY_ID[key], inventory)}
     treadmill = bool(places) and all('treadmill' in inventory[place] for place in places)
+    contextual_program = week.get('preserve_model_program') or profile.get('activity') == 'other'
     for phase, minimum in MIN_PHASE_SECONDS.items():
         blocks = [(index, entry) for index, entry in enumerate(program.exercises) if entry.phase == phase]
         measured = sum(seconds_for(entry, profile) + (45 if index else 0) for index, entry in blocks)
-        if blocks and main and all(entry.exercise_id in GENERIC_PHASE_EXERCISES for _, entry in blocks):
+        generic = GENERIC_PHASE_EXERCISES
+        if main and not week.get('health_review') and sum('glutes' in spec['targets'] for spec in main) > len(main) / 2:
+            generic = generic | {'joint_warmup', 'hip_reset'}
+        if not contextual_program and blocks and main and all(entry.exercise_id in generic for _, entry in blocks):
             transition = 45 if blocks[0][0] else 0
             contextual = phase_exercise(phase, main, allowed, max(measured, minimum) - transition,
                                         generic=False, treadmill=treadmill)
@@ -475,10 +489,14 @@ def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> 
                 continue
         if measured >= minimum:
             continue
+        if contextual_program and not week.get('health_review'):
+            raise ValueError(f'{PHASES[phase]} занимает меньше {minimum // 60} мин. Дополни её движениями из выбранной дисциплины.')
         adjustment = next((entry for _, entry in blocks if entry.exercise_id in allowed and entry.work_seconds), None)
         if adjustment is not None:
             repetitions = adjustment.sets * BY_ID[adjustment.exercise_id]['sides']
-            adjustment.work_seconds += math.ceil((minimum - measured) / repetitions)
+            extra = math.ceil((minimum - measured) / repetitions)
+            limit = STRETCH_HOLD_LIMIT_SECONDS if stretching(adjustment.definition()) else 3600
+            adjustment.work_seconds = min(limit, adjustment.work_seconds + extra)
         elif blocks and len(program.exercises) < 12:
             addition = phase_exercise(
                 phase, main, allowed - {entry.exercise_id for _, entry in blocks},

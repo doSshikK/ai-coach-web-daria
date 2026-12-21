@@ -23,6 +23,10 @@ from app.core.exercise_catalog import (
 )
 from app.core.training_profile import TrainingProfile
 from app.core.measurement_review import measurement_findings, review_adjustment
+from app.core.practice_plan import (
+    PRACTICE_NAMES, effort_ceiling, freeform_request, preserve_model_program,
+    requested_practices, reserve_practice_sessions, supported_reserve_practices, verify_practice,
+)
 from app.core.training_program import (
     DetailedAdjustment, DetailedSession, duration_target, fit_program, materialize,
     saved_exercise_definition, session_time_limit, validate_saved_prescription, verify_goal_coverage,
@@ -133,7 +137,7 @@ def reports_current_pain(text: str) -> bool:
 
 def session_place(profile: dict, prescription: dict, notes: str) -> str:
     allowed = weekly_places(profile, notes)
-    inventory = {key: items for key, items in equipment_by_place(profile).items() if key in allowed}
+    inventory = {key: items for key, items in equipment_by_place(profile, include_custom=True).items() if key in allowed}
     possible = set(inventory)
     for entry in prescription['exercises']:
         possible.intersection_update(exercise_places(saved_exercise_definition(entry), inventory))
@@ -287,7 +291,7 @@ def model_context(week: dict) -> dict:
     if week.get('training_profile'):
         profile = TrainingProfile.model_validate(week['training_profile']).model_dump()
         profile['equipment']=sorted(available_equipment(profile))
-        inventory = equipment_by_place(profile)
+        inventory = equipment_by_place(profile, include_custom=True)
         allowed = weekly_places(profile, week.get('request_notes', ''))
         profile['equipment_by_place'] = {place: sorted(items) for place, items in inventory.items() if place in allowed}
         profile['places'] = allowed
@@ -389,6 +393,7 @@ def can_adjust_plan(week: dict) -> bool:
 async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revision: dict | None = None) -> Assessment | WeekPlan:
     schema = WeekPlan if mode == "plan" else Assessment
     detailed='training_profile' in week
+    specialized = mode == 'plan' and detailed and preserve_model_program(week)
     observations_only = mode == "analysis" and not can_adjust_plan(week)
     if detailed:
         schema=DetailedWeekPlan if mode=='plan' else DetailedAssessment
@@ -499,18 +504,18 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             'Запись «нет» в limitations означает отсутствие указанных жалоб и ограничений. Исключения движений не означают боль или диагноз. '
             'Не подменяй нестандартную цель ближайшим пунктом списка. Задавай вопросы только о препятствии, которое мешает составить черновик. '
             'Для роста ягодиц, спины или ног выбирай соответствующие силовые движения; для гибкости — конкретные упражнения на подвижность. '
-            'Для цели whole_body, а также основной muscle_gain или fat_loss в ОСНОВНОЙ части недели обязательны все три группы: '
+            'Для общей силовой подготовки с целью whole_body, muscle_gain или fat_loss нужны все три группы: '
             'ноги/таз (glute_bridge, hip_thrust, db_rdl, box_squat, goblet_squat, reverse_lunge, kb_deadlift или kb_goblet_squat), '
             'спина (cable_row, band_row, db_row, lat_pulldown, bird_dog, supported_pullup или suspension_row), '
             'жим (wall_pushup, incline_pushup или db_press). Подойдут и распространённые доступные варианты вне каталога. '
-            'Растяжка, ходьба и упражнения на пресс не заменяют эти группы; распределяй их между днями. '
+            'Для выбранного вида спорта и специально запрошенного занятия применяй его методику и специфические движения. '
             'Не обещай локального жиросжигания, исправления заболевания или гарантированного результата. '
             'Для упражнения из каталога укажи его exercise_id и custom_exercise=null. '
             'Если для цели, предпочтения, программы тренера или инвентаря подходит привычное упражнение вне списка, '
             'укажи exercise_id="custom" и заполни custom_exercise: реальное общеупотребительное название, '
             'краткую технику, режим, инвентарь, вид подготовки, цели, теги и основное движение (ноги, тяга, жим или другое). '
-            'В custom_exercise.equipment копируй только коды из equipment_by_place выбранного места, '
-            'например "bands" для ленты. Для собственного веса укажи []. Используй коды схемы для targets, '
+            'В custom_exercise.equipment копируй доступные ключи или названия из equipment_by_place выбранного места. '
+            'Для упражнения без инвентаря укажи []. Используй коды схемы для targets, '
             'activity, movement_pattern и movement_tags. Если тегов ограничений нет, movement_tags=[]. '
             'Для упражнения из истории используй его сохранённое определение, если оно подходит этой неделе. '
             'Не выдумывай упражнения, не переименовывай каталог ради разнообразия, не маскируй исключённое движение. '
@@ -602,6 +607,23 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
         )
     context = model_context(week)
     if mode == "plan":
+        practices = requested_practices(week)
+        context['requested_practices'] = [PRACTICE_NAMES[key] for key in practices]
+        context['effort_ceiling'] = effort_ceiling(week)
+        instructions += (
+            ' Считай activity_description, конкретный вид спорта в запросе и методику условиями задачи. '
+            'Для произвольного вида спорта выбирай движения и технику именно этого спорта. '
+            'Когда нужного упражнения нет в таблице, используй custom_exercise с общеупотребительным названием и техникой. '
+            'Для упражнения другой дисциплины используй custom_exercise.activity="other". '
+            'Разминка готовит к движениям и мышечным группам этой тренировки. '
+            'Заминка учитывает выполненную работу и конкретные пожелания к завершению. '
+            'Различай подготовку для отдельных занятий недели. '
+            'После силовой работы на ягодицы подойдёт короткая мягкая растяжка ягодичных, если допустима по анкете. '
+            'Для йоги подбирай названные асаны, удержания и завершение из методики; '
+            'для пилатеса — упражнения на коврике с конкретными подсказками на вдохе и выдохе. '
+            'Включай упражнения из запроса и используй только доступный для него инвентарь. '
+            'Соблюдай effort_ceiling. При пустых requested_practices следуй фактическому направлению из анкеты и запроса.'
+        )
         context['duration_target'] = duration_target(week)
         if week.get('workout_date'):
             instructions += (
@@ -629,12 +651,18 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
     if detailed and not observations_only:
         profile=week['training_profile']
         context['goals']={key:(profile.get('primary_goal_text') or GOALS[key]) if key=='other' else GOALS[key] for key in [profile.get('primary_goal')]+profile.get('secondary_goals',[]) if key in GOALS}
-        inventory = equipment_by_place(profile)
+        inventory = equipment_by_place(profile, include_custom=True)
         allowed = weekly_places(profile, week.get('request_notes', ''))
         inventory = {place: items for place, items in inventory.items() if place in allowed}
         candidates = [
             {**exercise, 'places': exercise_places(exercise, inventory)} for exercise in eligible(profile)
         ]
+        if mode == 'plan' and practices:
+            candidates = [item for item in candidates if item['id'].split('_', 1)[0] in practices]
+        elif mode == 'plan' and specialized and profile['activity'] == 'other':
+            candidates = []
+        else:
+            candidates = [item for item in candidates if not item['id'].startswith(('pilates_', 'yoga_'))]
         if week.get('health_review'):
             candidates = [item for item in candidates if item['id'] in week['health_review']['exercise_ids']]
         context['exercise_catalog'] = catalog_table(
@@ -758,7 +786,8 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
         days = planning_dates(week)
         for item in sorted(draft.sessions, key=lambda entry: entry.day_offset):
             try:
-                fields=fit_program(item,week,fill_duration=True) if isinstance(item,DetailedSession) else item.workout_fields()
+                fit_week = {**week, 'preserve_model_program': preserve_model_program(week)}
+                fields=fit_program(item,fit_week,fill_duration=True) if isinstance(item,DetailedSession) else item.workout_fields()
             except ValueError as error:
                 raise DraftConstraintError(str(error)) from error
             if not isinstance(item,DetailedSession):
@@ -807,7 +836,9 @@ def validated_report(week: dict, draft: Assessment | WeekPlan, mode: str, result
                 verify_health_plan_quality(week, result['draft_sessions'])
                 result['goal_checked'] = True
             else:
-                verify_goal_coverage(week, result['draft_sessions'])
+                if not preserve_model_program(week):
+                    verify_goal_coverage(week, result['draft_sessions'])
+                verify_practice(week, result['draft_sessions'])
         except ValueError as error:
             raise DraftConstraintError(str(error)) from error
         if isinstance(draft, DetailedWeekPlan):
@@ -858,7 +889,10 @@ async def plan_with_health_review(week: dict, health: dict) -> dict:
     questions = ['Уточните, какие движения и нагрузки допустимы с учётом отмеченного самочувствия.']
     if health.get('urgent'):
         questions = ['До назначения упражнений нужна медицинская оценка.']
-    prepare_exercises = bool(offsets and not (unfilled or conflict or health['hold']))
+    custom_direction = profile.get('activity') == 'other' or requested_practices(week)
+    if custom_direction and not health['hold']:
+        questions.append('Уточните допустимые упражнения выбранной дисциплины, прежде чем назначать нагрузку.')
+    prepare_exercises = bool(offsets and not (unfilled or conflict or health['hold'] or custom_direction))
     best_model = None
     if prepare_exercises:
         try:
@@ -989,31 +1023,44 @@ async def build_report(week: dict, mode: Literal["analysis", "plan"] = "analysis
         health = assess_health(week)
         if health:
             return await plan_with_health_review(week, health)
-    can_reserve = mode == 'plan' and week.get('training_profile') and reserve_allowed(week)
+    planning = mode == 'plan' and bool(week.get('training_profile'))
+    specialized = planning and preserve_model_program(week)
+    can_reserve = planning and reserve_allowed(week)
+    practices = supported_reserve_practices(week) if can_reserve else ()
+    custom_direction = specialized and not practices
     try:
         result = await model_report(week, mode)
     except ModelUnavailable:
-        if not can_reserve:
+        if not can_reserve and not specialized:
             raise
     else:
         short = result.get('duration_target') and duration_shortfall(result)
         if short and not can_reserve:
             return duration_handoff(result)
-        if not (can_reserve and (short or result['status'] == 'needs_input' and result['source'] != 'rules'
-                               and 'method_check' not in result)):
+        if not (can_reserve and (short or result['source'] != 'rules'
+                               and (result['status'] == 'needs_input' and 'method_check' not in result
+                                    or practices and result['status'] in ('needs_input', 'review_required')))):
             return result
     result = {'kind': 'plan', 'athlete_id': week['athlete_id'], 'signals': [],
               'draft_adjustments': [], 'draft_sessions': [], 'questions': [], 'missing_fields': []}
+    if custom_direction or practices and freeform_request(week) and not re.fullmatch(
+        r'\s*(?:(?:составь|тренировка|занятие)\s+)?(?:пилатес\w*|(?:хатха[- ]?)?йог\w*)[.!]?\s*',
+        week.get('request_notes', ''), re.I,
+    ):
+        return handoff({**result, 'source': 'rules'}, 'review_required',
+                       'Нужен черновик по заданному направлению.',
+                       'Повторите генерацию или соберите занятие по методике в конструкторе.')
     try:
         offsets = best_plan_offsets(week, week['sessions_per_week'])
-        draft = DetailedWeekPlan(summary='Резервный черновик по анкете', needs_review=False,
-                                 signals=[], questions=[], sessions=reserve_sessions(week, offsets))
+        sessions = reserve_practice_sessions(week, offsets, practices) if practices else reserve_sessions(week, offsets)
+        summary = 'Резервный черновик по методике тренера' if practices else 'Резервный черновик по анкете'
+        draft = DetailedWeekPlan(summary=summary, needs_review=False, signals=[], questions=[], sessions=sessions)
         draft._provider_used = 'catalogue'
         result = validated_report(week, draft, 'plan', deepcopy(result))
         result.pop('model', None)
         if duration_shortfall(result):
             return duration_handoff(result)
-        result['method_check'] = manual_method_check()
+        result['method_check'] = {**manual_method_check(), **({'source': 'practice'} if practices else {})}
         return result
     except (ValueError, KeyError) as error:
         logger.info('Catalogue could not build a complete draft: %s', type(error).__name__)

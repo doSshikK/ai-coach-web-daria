@@ -52,6 +52,7 @@ TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "П�
         "analysis": "Анализ", "intake": "Анкета"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 PRO_PLAN = {"code": "pro", "name": "AI Coach Pro", "price": 990, "period_days": 30}
+PLAN_POLICY_VERSION = 2
 NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",
@@ -1683,7 +1684,8 @@ async def run_analysis(
             and previous['result'].get('status')=='draft_ready'
             and previous['result'].get('kind')==report_kind
             and (report_kind != 'analysis' or not week.get('measurement_history') or previous_result.get('measurement_findings'))
-            and (not expected_duration or (previous_result.get('duration_target') == expected_duration
+            and (not expected_duration or (previous_result.get('plan_policy_version') == PLAN_POLICY_VERSION
+                 and previous_result.get('duration_target') == expected_duration
                  and all(item['minutes'] >= expected_duration['near_target_minutes']
                          for item in previous_result.get('draft_sessions', []))))
             and bool(previous['result'].get('single_workout')) == (mode == 'single')
@@ -1694,6 +1696,8 @@ async def run_analysis(
         return redirect(result_url, 'report_cached' if observations else 'analysis_cached')
     try:
         result = {**await build_report(request_week, report_kind), **basis}
+        if report_kind == "plan":
+            result["plan_policy_version"] = PLAN_POLICY_VERSION
         if mode == "single":
             result["single_workout"] = True
     except ModelUnavailable as error:

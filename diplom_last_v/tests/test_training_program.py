@@ -100,6 +100,68 @@ def test_reserve_keeps_an_anchor_and_varies_accessories(detailed_week):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(('direction', 'requested', 'prefix', 'ending'), [
+    ('Пилатес на коврике', 30, 'pilates_', {'pilates_release', 'pilates_side_release'}),
+    ('Хатха-йога', 25, 'yoga_', {'yoga_savasana', 'yoga_rest'}),
+])
+async def test_reserve_uses_the_trainer_practice_and_tailors_phases(detailed_week, monkeypatch, direction, requested, prefix, ending):
+    profile = TrainingProfile(activity='other', activity_description=direction, primary_goal='flexibility',
+                              level='beginner', place='home', limitations='Нет', equipment_description='Коврик')
+    detailed_week['training_profile'] = profile.model_dump()
+    detailed_week['session_minutes'] = requested
+    detailed_week['hard_limits']['max_session_minutes'] = requested
+    detailed_week['coach_method'] = (
+        'Усилие до 4 из 10. Для пилатеса — плечевой мост в пилатесе, ракушка, касания носком пола, '
+        'скольжение пяткой и круги ногой. Для йоги — поза горы, сфинкс, дерево, воин II, поза ребёнка и шавасана.'
+    )
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=agent.ModelUnavailable('Нет ответа')))
+    result = await agent.build_report(detailed_week, 'plan')
+    assert result['status'] == 'draft_ready' and result['method_check']['source'] == 'practice'
+    assert len(result['draft_sessions']) == 2
+    for session in result['draft_sessions']:
+        assert requested - 10 <= session['minutes'] <= requested
+        rows = session['prescription']['exercises']
+        assert all(row['exercise_id'].startswith(prefix) and row['effort'] <= 4 for row in rows)
+        assert rows[-1]['exercise_id'] in ending
+    assert {s['prescription']['exercises'][-1]['exercise_id'] for s in result['draft_sessions']} == ending
+
+
+@pytest.mark.asyncio
+async def test_unavailable_model_keeps_an_arbitrary_sport_out_of_general_reserve(detailed_week, monkeypatch):
+    detailed_week['training_profile'].update(activity='other', activity_description='Бадминтон')
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=agent.ModelUnavailable('Нет ответа')))
+    result = await agent.build_report(detailed_week, 'plan')
+    assert result['status'] == 'review_required'
+    assert not result['draft_sessions']
+
+
+def test_custom_sport_uses_declared_equipment_and_preserves_its_preparation(detailed_week, concrete):
+    profile = TrainingProfile(activity='other', activity_description='Бадминтон', primary_goal='other',
+        primary_goal_text='Отработать работу ног на корте', level='intermediate', place='home',
+        limitations='Нет', equipment_description='Ракетка, волан, свободная площадка').model_dump()
+    detailed_week['training_profile'] = profile
+    concrete.exercises = [
+        ExerciseSet(exercise_id='custom', phase=phase, sets=1, repetitions=None, work_seconds=seconds,
+                    distance_m=None, rest_seconds=0, effort=3,
+                    custom_exercise=CustomExercise(name=name, technique='Работайте в ровном ритме.',
+                        mode='time', equipment=equipment, activity='other', targets=['other'],
+                        movement_tags=[], movement_pattern='other', unilateral=False))
+        for phase, name, seconds, equipment in (
+            ('warmup', 'Приставные шаги в стойке бадминтона', 180, []),
+            ('main', 'Имитация замаха ракеткой с выходом в базу', 420, ['ракетка']),
+            ('cooldown', 'Расслабление предплечий после работы ракеткой', 120, []),
+        )
+    ]
+    result = fit_program(concrete, detailed_week, fill_duration=True)
+    assert [row['name'] for row in result['prescription']['exercises']] == [
+        row.custom_exercise.name for row in concrete.exercises
+    ]
+    concrete.exercises[1].custom_exercise.equipment = ['сетка']
+    with pytest.raises(ValueError, match='оборудованию'):
+        fit_program(concrete, detailed_week, fill_duration=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('invalid_response', [True, False])
 @pytest.mark.parametrize(('state', 'values', 'rpe'), [
     ('plateau', (75, 75, 75), (4, 4)),
@@ -139,7 +201,7 @@ async def test_measurement_review_keeps_dates_and_proposal(detailed_week, concre
     ('running', 'gym', 'treadmill_run', ('run_mobility', 'treadmill_easy')),
     ('running', 'outdoors', 'easy_run', ('run_mobility', 'ankle_reset')),
     ('cycling', 'gym', 'cycling', ('easy_pedal', 'easy_pedal')),
-    ('fitness', 'home', 'glute_bridge', ('lower_mobility', 'hip_reset')),
+    ('fitness', 'home', 'glute_bridge', ('glute_prep', 'glute_stretch')),
 ])
 def test_generated_phases_follow_working_exercises(detailed_week, concrete, activity, place, main, phases):
     profile = detailed_week['training_profile']

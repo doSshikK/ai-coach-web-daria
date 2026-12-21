@@ -75,7 +75,7 @@ def location_label(text):
     return 'other'
 
 
-def equipment_by_place(profile):
+def equipment_by_place(profile, *, include_custom=False):
     places = selected_places(profile)
     notes = profile.get('equipment_description', '')
     markers = list(PLACE_MARKER.finditer(notes))
@@ -100,6 +100,13 @@ def equipment_by_place(profile):
             missing.update({'machines', 'cables', 'bike', 'treadmill'})
         if place == 'pool':
             equipment.add('pool')
+        if include_custom:
+            for entry in re.split(r'[,;\n.!]+', text):
+                entry = normalize_exclusion(re.sub(r'^\s*(?:есть|только|доступны?)\s+', '', entry, flags=re.I))
+                if re.search(r'\b(?:без|нет|только|отсутств\w*|недоступ\w*|кроме)\b', entry):
+                    continue
+                equipment.update(part for part in re.split(r'\s+и\s+', entry)
+                                 if 2 <= len(part) <= 64 and not equipment_from_text(part))
         available[place] = equipment - missing
     return available
 
@@ -157,6 +164,50 @@ CATALOG = [
  item('dead_bug','Поочерёдное опускание руки и ноги лёжа','reps',('whole_body','back','core'), 'Лёжа на спине, медленно опускайте противоположные руку и ногу, сохраняя контроль поясницы.',sides=2,tempo=4),
  item('forearm_plank','Планка на предплечьях','time',('core',), 'Опирайтесь на предплечья, держите корпус ровно и дышите свободно.'),
  item('side_lying_abduction','Отведение бедра лёжа на боку','reps',('glutes','legs'), 'Лягте на бок и плавно поднимайте верхнюю ногу, удерживая таз неподвижно.',sides=2),
+ item('glute_prep','Динамическая подготовка таза и ягодиц','time',('glutes','legs'),
+      'Мягко перенесите вес с ноги на ногу, затем сделайте несколько невысоких отведений бедра и лёгких разгибаний таза. Не задерживайтесь в крайних положениях.'),
+ item('pilates_rib_breath','Дыхание в рёбра лёжа','time',('core',),
+      'Лягте на спину, согните ноги. На вдохе почувствуйте движение рёбер в стороны, на выдохе мягко верните их. Не задерживайте дыхание.',activity='other'),
+ item('pilates_pelvic_clock','Часы тазом лёжа','time',('core','flexibility'),
+      'Лёжа с согнутыми ногами, на выдохе чуть наклоните таз, на вдохе вернитесь к середине. Добавьте небольшие переносы вправо и влево.',activity='other'),
+ item('pilates_side_prep','Боковое дыхание и подготовка корпуса','time',('core','flexibility'),
+      'Сидя на коврике, на вдохе плавно вытянитесь вверх, на выдохе слегка наклонитесь в сторону и вернитесь. Чередуйте стороны.',activity='other'),
+ item('pilates_heel_slide','Скольжение пяткой лёжа с выдохом','reps',('core','legs'),
+      'На выдохе плавно выдвиньте пятку по коврику, таз сохраняйте неподвижным. На вдохе верните ногу. Выполните обе стороны.',activity='other',sides=2,tempo=5),
+ item('pilates_toe_taps','Касания носком пола из положения «стол»','reps',('core',),
+      'Лёжа с согнутыми поднятыми ногами, на выдохе коснитесь коврика одним носком. На вдохе вернитесь. Сохраняйте устойчивое положение таза.',activity='other',sides=2,tempo=5),
+ item('pilates_bridge','Плечевой мост в пилатесе','reps',('core','glutes'),
+      'Лёжа с опорой на стопы, поднимите таз на выдохе. На вдохе удержите устойчивое положение, затем плавно опуститесь на выдохе.',activity='other',tempo=6),
+ item('pilates_clam','Ракушка на боку','reps',('glutes','core'),
+      'Лёжа на боку с согнутыми ногами, оставьте стопы вместе и на выдохе раскройте верхнее колено без переката таза. Смените сторону.',activity='other',sides=2,tempo=5),
+ item('pilates_leg_circle','Небольшие круги ногой лёжа','reps',('core','legs'),
+      'Лёжа на спине, описывайте небольшие круги поднятой ногой. Выдыхайте на рабочем участке, таз держите устойчиво. Выполните обе стороны.',activity='other',sides=2,tempo=5),
+ item('pilates_hundred_prep','Подготовка к сотне со стопами на коврике','time',('core',),
+      'Лёжа, оставьте обе стопы на полу. Сделайте небольшие движения руками рядом с корпусом, сохраняя плавный вдох и выдох и устойчивость таза.',activity='other'),
+ item('pilates_release','Отдых лёжа с мягким выдохом','time',('core','flexibility'),
+      'Лёжа с согнутыми ногами, расслабьте плечи. Вернитесь к спокойному дыханию и мягко удлиняйте выдох без усилия.',activity='other'),
+ item('pilates_side_release','Мягкое раскрытие грудной клетки лёжа на боку','time',('core','flexibility'),
+      'Лёжа на боку, оставьте колени вместе. На выдохе мягко откройте верхнюю руку, возвращаясь на вдохе. Затем смените сторону.',activity='other',sides=2),
+ item('yoga_cat_cow','Кошка-корова','reps',('flexibility','back'),
+      'На четвереньках на вдохе направьте грудь вперёд, на выдохе мягко округлите спину. Двигайтесь в комфортной амплитуде.',activity='other',tempo=7),
+ item('yoga_mountain','Поза горы (тадасана)','time',('flexibility','legs'),
+      'Распределите вес на обе стопы, вытянитесь макушкой вверх, расслабьте плечи. Сохраняйте ровное дыхание.',activity='other'),
+ item('yoga_balance_prep','Подготовка опоры и равновесия стоя','time',('flexibility','legs'),
+      'Плавно перенесите вес на одну стопу, коснитесь пола носком другой и вернитесь в центр. Чередуйте стороны, сохраняя ровное дыхание.',activity='other'),
+ item('yoga_tree_wall','Поза дерева с опорой на стену (врикшасана)','time',('flexibility','legs'),
+      'Коснитесь стены рукой. Поставьте стопу на голень или оставьте носок на полу, не давите стопой на колено. Выполните обе стороны.',activity='other',sides=2),
+ item('yoga_warrior_2','Поза воина II (вирабхадрасана II)','time',('flexibility','legs'),
+      'Сделайте широкий устойчивый шаг, согните переднее колено в направлении стопы, разведите руки. Дышите ровно и повторите на другую сторону.',activity='other',tags=('knee_flexion',),sides=2),
+ item('yoga_low_lunge','Низкий выпад (анджанеясана)','time',('flexibility','legs'),
+      'Поставьте заднее колено на коврик, держите корпус вертикально, руки можно оставить на переднем бедре. Смените сторону.',activity='other',tags=('knee_flexion',),sides=2),
+ item('yoga_sphinx','Поза сфинкса','time',('flexibility','back'),
+      'Лёжа на животе, поставьте предплечья на коврик и мягко направьте грудь вперёд. Оставайтесь в удобном положении и дышите ровно.',activity='other'),
+ item('yoga_child','Поза ребёнка (баласана)','time',('flexibility','back'),
+      'Из положения на четвереньках плавно отведите таз к пяткам в удобной амплитуде. Расслабьте плечи, продолжайте спокойно дышать.',activity='other'),
+ item('yoga_savasana','Шавасана','time',('flexibility',),
+      'Лёжа на спине, удобно расположите руки и ноги. Позвольте дыханию вернуться к привычному ритму и выходите из положения плавно.',activity='other'),
+ item('yoga_rest','Расслабление лёжа с согнутыми ногами','time',('flexibility',),
+      'Лягте на спину, стопы на коврике. Расслабьте плечи и живот, дышите естественно. Перевернитесь на бок перед подъёмом.',activity='other'),
  item('wall_pushup','Отжимания от стены','reps',('whole_body','muscle_gain'), 'Ладони на стене, корпус прямой; сгибайте локти и плавно отталкивайтесь.'),
  item('incline_pushup','Отжимания от высокой скамьи','reps',('whole_body','muscle_gain'), 'Устойчивая опора, корпус прямой, локти направлены назад и в стороны.',('bench',)),
  item('db_press','Жим гантелей лёжа','reps',('whole_body','muscle_gain'), 'На скамье, стопы на полу; опускайте гантели подконтрольно, поднимайте без рывка.',('dumbbells','bench')),
@@ -219,7 +270,7 @@ def requires_running_space(exercise):
 
 
 def eligible(profile, exercises=CATALOG):
-    equipment = available_equipment(profile)
+    equipment = set().union(*equipment_by_place(profile, include_custom=True).values()) if selected_places(profile) else available_equipment(profile)
     places = selected_places(profile)
     excluded = set(profile.get('excluded_movements', []))
     exclusions = exercise_exclusions(profile)
@@ -233,12 +284,12 @@ def eligible(profile, exercises=CATALOG):
     )
     activity = profile.get('activity', 'fitness')
     if activity == 'auto':
-        activities = {'fitness', 'running', 'cycling'}
+        activities = {'fitness', 'running', 'cycling', 'other'}
         if (profile.get('pace_seconds') or profile.get('swim_pace_seconds_100m')) and (
                 profile.get('continuous_distance_m') or profile.get('swim_continuous_m')):
             activities.add('swimming')
     elif activity in ('fitness', 'other'):
-        activities = {'fitness', 'running', 'cycling'}
+        activities = {'fitness', 'running', 'cycling', 'other'}
     else:
         activities = {'fitness', activity}
 

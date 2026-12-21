@@ -371,7 +371,10 @@ for (const editor of document.querySelectorAll('[data-program-editor]')) {
         entry.custom_exercise={
           name,mode,activity,
           technique:row.querySelector('[data-custom-technique]').value.trim(),
-          equipment:[...row.querySelector('[data-custom-equipment]').selectedOptions].map(option=>option.value),
+          equipment:[
+            ...[...row.querySelector('[data-custom-equipment]').selectedOptions].map(option=>option.value),
+            ...row.querySelector('[data-custom-equipment-text]').value.split(',').map(value=>value.trim()).filter(Boolean),
+          ],
           unilateral:row.querySelector('[data-custom-unilateral]').checked,
           targets:sameExercise?definition.targets:[],
           movement_tags:sameExercise?definition.movement_tags:[],

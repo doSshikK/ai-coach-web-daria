@@ -20,6 +20,7 @@
 <label>Вид объёма<select data-custom-mode>{% for key,label in [('reps','Повторы'),('time','Секунды'),('distance','Метры')] %}<option value="{{ key }}" {% if custom and custom.mode==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label>Вид подготовки<select data-custom-activity>{% for key,label in training_activities.items() %}<option value="{{ key }}" {% if custom and custom.activity==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label>Инвентарь<select data-custom-equipment multiple size="3">{% for key,label in training_equipment.items() %}<option value="{{ key }}" {% if custom and key in custom.equipment %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>Другой инвентарь из анкеты<input data-custom-equipment-text maxlength="320" value="{{ custom.equipment|reject('in', training_equipment)|join(', ') if custom else '' }}"></label>
 <label class="checkbox"><input type="checkbox" data-custom-unilateral {% if custom and custom.unilateral %}checked{% endif %}> Выполняется на каждую сторону</label>
 </fieldset>
 <label>Подходы<input data-sets type="number" min="1" max="{{ health.max_sets if health else 6 }}" value="{{ e.sets if e else 1 }}"></label>
