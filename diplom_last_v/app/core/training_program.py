@@ -451,6 +451,7 @@ def extend_program(program, week, elapsed, inventory):
         if elapsed + cost <= limit:
             program.exercises.insert(len(program.exercises) - sum(work.phase == 'cooldown' for work in program.exercises), exercise)
             strength.append(exercise)
+            used.add(spec['id'])
             compatible = {place: compatible[place] for place in places}
             elapsed += cost
             changes.append(f"{spec['name']} · добавлен рабочий блок по цели занятия.")
@@ -480,16 +481,40 @@ def extend_program(program, week, elapsed, inventory):
                 elapsed += extra * breaks
                 changes.append(f"{spec['name']} · уточнён отдых между рабочими подходами.")
 
-    # For long fitness sessions, a short conditioning block can close the gap
-    # while keeping the strength volume within the experience-level limit.
+    # Once the strength volume is set, technique work for the core can fill a
+    # small gap without extending the warmup or adding loaded sets.
+    if elapsed < floor and 60 <= target['minutes'] < 75 and profile.get('activity', 'fitness') in ('auto', 'fitness'):
+        for key in ('forearm_plank', 'side_plank'):
+            if elapsed >= floor or len(program.exercises) >= 12:
+                break
+            spec = BY_ID[key]
+            if key in used or not eligible(profile, [spec]) or not exercise_places(spec, compatible):
+                continue
+            sets = 3
+            sides = spec['sides']
+            rest = 30
+            overhead = 45 + (sets * sides - 1) * rest
+            if limit - elapsed < overhead + sets * sides * 15:
+                continue
+            work_seconds = min(35, (limit - elapsed - overhead) // (sets * sides),
+                               max(15, math.ceil((floor - elapsed - overhead) / (sets * sides))))
+            core = ExerciseSet(exercise_id=key, phase='main', sets=sets, repetitions=None, work_seconds=work_seconds,
+                               distance_m=None, rest_seconds=rest, effort=3)
+            cooldown = next(index for index, work in enumerate(program.exercises) if work.phase == 'cooldown')
+            program.exercises.insert(cooldown, core)
+            elapsed += seconds_for(core, profile) + 45
+            changes.append(f"{spec['name']} · добавлена работа на устойчивость корпуса.")
+
+    # Longer sessions can also include light conditioning when equipment and
+    # exclusions allow it.
     remaining = floor - elapsed
-    if (target['minutes'] >= 75 and 300 <= remaining <= 1320
+    if (target['minutes'] >= 60 and 0 < remaining <= 1320 and limit - elapsed >= 225
             and profile.get('activity', 'fitness') in ('auto', 'fitness')
             and len(program.exercises) < 12 and 'easy_pedal' not in used
             and eligible(profile, [BY_ID['easy_pedal']])
             and exercise_places(BY_ID['easy_pedal'], compatible)):
         conditioning = ExerciseSet(exercise_id='easy_pedal', phase='main', sets=1, repetitions=None,
-                                   work_seconds=remaining - 45, distance_m=None, rest_seconds=0, effort=3)
+                                   work_seconds=max(180, remaining - 45), distance_m=None, rest_seconds=0, effort=3)
         cooldown = next(index for index, work in enumerate(program.exercises) if work.phase == 'cooldown')
         program.exercises.insert(cooldown, conditioning)
         changes.append('Лёгкое педалирование · добавлен блок общей выносливости.')

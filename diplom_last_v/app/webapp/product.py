@@ -53,7 +53,7 @@ TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "П�
         "analysis": "Анализ", "intake": "Анкета"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 PRO_PLAN = {"code": "pro", "name": "AI Coach Pro", "price": 990, "period_days": 30}
-PLAN_POLICY_VERSION = 4
+PLAN_POLICY_VERSION = 5
 NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
     "activated": "Кабинет спортсмена активирован.",

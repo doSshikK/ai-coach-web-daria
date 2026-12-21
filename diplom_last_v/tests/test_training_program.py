@@ -93,6 +93,31 @@ def test_long_beginner_gym_plan_keeps_strength_volume_under_limit(detailed_week)
         assert sum(row['sets'] for row in strength) <= 18
 
 
+@pytest.mark.asyncio
+async def test_seventy_minute_strength_week_fits_without_cardio_equipment(detailed_week, monkeypatch):
+    detailed_week['training_profile'] = TrainingProfile(
+        activity='auto', primary_goal='other', primary_goal_text='Набрать мышцы, жать лёжа и подтягиваться.',
+        level='beginner', place='gym', limitations='Нет',
+        equipment_description='Только гантели, штанга, скамья, блок, турник и лента.',
+    ).model_dump()
+    detailed_week.update(sessions_per_week=3, session_minutes=70)
+    detailed_week['hard_limits']['max_session_minutes'] = 70
+    monkeypatch.setattr(agent, 'request_draft', AsyncMock(side_effect=agent.ModelUnavailable('Нет ответа')))
+
+    result = await agent.build_report(detailed_week, 'plan')
+
+    assert result['status'] == 'draft_ready' and result['source'] == 'catalogue'
+    assert len(result['draft_sessions']) == 3
+    for session in result['draft_sessions']:
+        assert 60 <= session['minutes'] <= 70
+        prescription = session['prescription']
+        rows = prescription['exercises']
+        assert 59 * 60 < prescription['estimated_seconds'] <= 70 * 60
+        assert sum(row['phase'] == 'warmup' for row in rows) == 1
+        assert sum(row['sets'] for row in rows if row['phase'] == 'main' and row['repetitions']) <= 18
+        assert not {row['exercise_id'] for row in rows} & {'easy_pedal', 'treadmill_run', 'treadmill_easy'}
+
+
 def test_reserve_keeps_an_anchor_and_varies_accessories(detailed_week):
     a, b = reserve_sessions(detailed_week, (1, 3))
     main = [[entry.exercise_id for entry in session.exercises if entry.phase == 'main'] for session in (a, b)]
