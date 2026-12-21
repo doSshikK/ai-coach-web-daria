@@ -387,6 +387,43 @@ def materialize(program: ProgramContent, week: dict, *, allow_coach_exercise=Fal
     return dict(title=program.title,minutes=minutes,instructions=text,reason=program.reason,prescription=prescription)
 
 
+def extend_existing_strength(main, profile, shortage, budget, spare_sets):
+    added_seconds = 0
+    changes = []
+    for work in main:
+        if added_seconds >= shortage:
+            break
+        if work.effort > 5:
+            continue
+        spec = work.definition()
+        sides = spec['sides']
+        remaining = min(budget - added_seconds, shortage - added_seconds)
+        before = seconds_for(work, profile)
+        if work.repetitions is not None:
+            if spare_sets and work.sets < 4 and work.rest_seconds >= 30:
+                one_more = work.model_copy(update={'sets': work.sets + 1})
+                cost = seconds_for(one_more, profile) - before
+                if cost <= remaining:
+                    work.sets += 1
+                    spare_sets -= 1
+                    added_seconds += cost
+                    changes.append(f"{spec['name']} · добавлен один подход с прежним усилием.")
+                    continue
+            seconds_per_rep = work.sets * sides * spec['seconds_per_rep']
+            extra = max(0, min(2, 12 - work.repetitions, remaining // seconds_per_rep))
+            if extra:
+                work.repetitions += extra
+                added_seconds += extra * seconds_per_rep
+                changes.append(f"{spec['name']} · уточнено число повторений в подходе.")
+        elif work.work_seconds is not None and work.exercise_id in ('forearm_plank', 'side_plank'):
+            extra = max(0, min(15, 45 - work.work_seconds, remaining // (work.sets * sides)))
+            if extra:
+                work.work_seconds += extra
+                added_seconds += extra * work.sets * sides
+                changes.append(f"{spec['name']} · уточнено время рабочего интервала.")
+    return added_seconds, changes
+
+
 def extend_program(program, week, elapsed, inventory):
     profile = week['training_profile']
     target = duration_target(week)
@@ -428,6 +465,12 @@ def extend_program(program, week, elapsed, inventory):
         return changes
 
     max_sets = 18 if profile.get('level') == 'beginner' else 27
+    method = week.get('coach_method', '')
+    has_fixed_volume = re.search(r'\b(?:по\s+|не более\s+|максимум\s+)\d+\s*(?:подход|повтор)|\d+\s*[xх×]\s*\d+', method, re.I)
+    if target['minutes'] >= 60 and not has_fixed_volume:
+        added, changes = extend_existing_strength(main, profile, floor - elapsed, limit - elapsed,
+                                                  max(0, max_sets - sum(work.sets for work in strength)))
+        elapsed += added
     used = {work.definition()['id'] for work in main}
     targets = {profile.get('primary_goal'), *profile.get('secondary_goals', [])}
     for work in strength:

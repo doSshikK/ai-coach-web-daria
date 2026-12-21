@@ -8,7 +8,7 @@ from app.core.coach_agent import review_method
 from app.core.reserve_plan import reserve_sessions
 from app.core.training_profile import TrainingProfile
 from app.core.training_program import (
-    CustomExercise, ExerciseSet, ProgramContent, duration_target, fit_program, materialize,
+    CustomExercise, ExerciseSet, ProgramContent, duration_target, extend_existing_strength, fit_program, materialize,
     validate_saved_prescription, verify_goal_coverage,
 )
 
@@ -115,7 +115,21 @@ async def test_seventy_minute_strength_week_fits_without_cardio_equipment(detail
         assert 59 * 60 < prescription['estimated_seconds'] <= 70 * 60
         assert sum(row['phase'] == 'warmup' for row in rows) == 1
         assert sum(row['sets'] for row in rows if row['phase'] == 'main' and row['repetitions']) <= 18
+        assert any(row['phase'] == 'main' and row['repetitions'] == 12 for row in rows)
         assert not {row['exercise_id'] for row in rows} & {'easy_pedal', 'treadmill_run', 'treadmill_easy'}
+
+
+def test_fitting_existing_exercises_counts_real_work_and_respects_strength_budget():
+    bridge = entry('glute_bridge', 'main', sets=2, reps=10, rest=60, effort=4)
+    push = entry('wall_pushup', 'main', sets=3, reps=8, rest=60, effort=4)
+    plank = entry('side_plank', 'main', sets=2, seconds=30, rest=30, effort=3)
+
+    seconds, _ = extend_existing_strength([bridge, push, plank], {}, shortage=180, budget=180, spare_sets=1)
+
+    assert (bridge.sets, bridge.repetitions) == (3, 10)
+    assert (push.sets, push.repetitions) == (3, 10)
+    assert (plank.sets, plank.work_seconds) == (2, 45)
+    assert seconds == 90 + 18 + 60
 
 
 def test_reserve_keeps_an_anchor_and_varies_accessories(detailed_week):
