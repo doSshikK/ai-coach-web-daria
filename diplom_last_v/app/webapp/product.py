@@ -37,6 +37,7 @@ from app.core.exercise_catalog import (
 from app.core.training_profile import BODY_CIRCUMFERENCES, PRIMARY_GOAL_LENGTH, Circumference, TrainingProfile, profile_goal_fields
 from app.core.training_program import ExerciseResult, ProgramContent, duration_target, materialize, validate_saved_prescription
 from app.webapp import product_store as store
+from app.webapp.athlete_summary import athlete_summary as summarize_athlete
 from app.webapp.product_config import load_settings
 
 HERE = Path(__file__).parent
@@ -1031,6 +1032,7 @@ def athlete_page(
     planned: int | None = None,
     edit_log: int | None = None,
     checkin_day: date | None = None,
+    summary_days: Literal["7", "30", "90"] = "30",
 ):
     athlete = athlete_for(db, account, athlete_id)
     coach = account["role"] == "coach"
@@ -1136,6 +1138,8 @@ def athlete_page(
             current_checkin=next((item for item in context["checkins"] if item["date"] == selected_day.isoformat()), None),
         )
     if coach and tab in ("plan", "analysis"):
+        if tab == "analysis":
+            context["athlete_summary"] = summarize_athlete(db, athlete, today, int(summary_days))
         context["week"] = store.snapshot(db, athlete, today)
         context["last_plannable"] = (today + timedelta(days=366)).isoformat()
         context["analyses"] = [
@@ -1647,11 +1651,16 @@ async def run_analysis(
     request_notes: Annotated[str, Form(max_length=1600)] = "",
     workout_date: Annotated[date | None, Form()] = None,
     requested_minutes: Annotated[Minutes | None, Form()] = None,
+    summary_days: Annotated[Literal["7", "30", "90"], Form()] = "30",
 ):
     require(account, "coach")
     athlete = athlete_for(db, account, athlete_id)
     report_kind = "plan" if mode == "single" else mode
     result_url = profile_url(athlete_id, report_kind)
+    if report_kind == "analysis" and summary_days != "30":
+        result_url += f"&summary_days={summary_days}"
+    if report_kind == "analysis":
+        result_url += "#athlete-ai-analysis"
     if athlete.get("training_paused") and report_kind == "plan":
         return redirect(result_url, "training_paused")
     end = store.today()
@@ -1705,7 +1714,7 @@ async def run_analysis(
         request.state.analysis_retry = {"mode": mode, "notes": request_notes, "quota": quota,
                                         "workout_date": basis.get("workout_date"),
                                         "requested_minutes": basis.get("requested_minutes")}
-        return athlete_page(request, athlete_id, db, account, tab=report_kind)
+        return athlete_page(request, athlete_id, db, account, tab=report_kind, summary_days=summary_days)
     with store.write(db, athlete_id):
         athlete = athlete_for(db, account, athlete_id)
         if athlete.get("training_paused") and report_kind == "plan":

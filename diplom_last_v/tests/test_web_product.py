@@ -96,6 +96,7 @@ def test_coach_approval_is_the_only_way_to_replace_a_workout(signed_in, monkeypa
 
     draft = coach.post(f"{profile}/analysis")
     assert draft.status_code == 200 and "Утвердить замену" in draft.text and "Лёгкая ходьба" in draft.text
+    assert "Сводка по спортсмену" in draft.text
     initial_plan = athlete.get(f"{profile}?tab=plan").text
     assert "Интервалы" in initial_plan and "Лёгкая ходьба" not in initial_plan
     review = f"{profile}/analyses/1/review"
@@ -304,11 +305,66 @@ def test_profile_change_invalidates_draft_and_model_failure_preserves_plan(signe
     model.side_effect = ValueError("Invalid model JSON")
     failed = coach.post(f"{profile}/analysis", data={"request_notes": "Сохранить знакомые упражнения"})
     assert failed.status_code == 503 and "Не удалось получить анализ" in failed.text
+    assert "Сводка по спортсмену" in failed.text and "Среднее усилие (RPE)" in failed.text
     assert "Сохранить знакомые упражнения</textarea>" in failed.text
     assert "Invalid model JSON" not in failed.text and ">Запустить анализ</button>" in failed.text
     assert "Интервалы" in athlete.get(f"{profile}?tab=plan").text
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) AS count FROM analyses").fetchone()["count"] == 1
+
+
+def test_athlete_summary_uses_records_without_model_and_distinguishes_unreported_sessions(signed_in, monkeypatch):
+    coach, athlete, profile, today = signed_in
+    model = AsyncMock(side_effect=AssertionError("Opening the summary should not call the model"))
+    monkeypatch.setattr(coach_agent, "request_draft", model)
+    with store.connection() as db:
+        for offset, state, report in (
+            (0, "sent", None), (1, "sent", "Выполнено"), (2, "legacy", "Частично"),
+            (3, "sent", "Пропущено"), (4, "sent", None), (5, "archived", None),
+            (6, "draft", None),
+        ):
+            day = today - timedelta(days=offset)
+            title = f"Занятие {offset}"
+            workout = db.execute(
+                """INSERT INTO workouts (athlete_id, date, title, minutes, publication_state)
+                   VALUES (1, %s, %s, 30, %s) RETURNING id""", (day, title, state),
+            ).fetchone()
+            if report:
+                db.execute(
+                    """INSERT INTO workout_logs (athlete_id, workout_id, date, title, status, rpe)
+                       VALUES (1, %s, %s, %s, %s, %s)""",
+                    (workout["id"], day, title, report, 7 if report != "Пропущено" else None),
+                )
+        db.execute(
+            """INSERT INTO checkins (athlete_id, date, fatigue, sleep_quality, pulse, pain, pain_location, pain_intensity)
+               VALUES (1, %s, 8, 4, 68, 'Тянет при движении', 'Колено', 3),
+                      (1, %s, 3, 8, 64, '', '', NULL)""",
+            (today - timedelta(days=1), today - timedelta(days=7)),
+        )
+    prior = athlete.post(profile + "/measurements", data={
+        "day": str(today - timedelta(days=14)), "weight_kg": "78,3", "waist_cm": "86,5",
+    })
+    latest = athlete.post(profile + "/measurements", data={
+        "day": str(today), "weight_kg": "77,8", "waist_cm": "85,5",
+    })
+    assert prior.status_code == latest.status_code == 200
+    page = coach.get(profile, params={"tab": "analysis", "summary_days": "7"})
+    assert page.status_code == 200 and "Сводка по спортсмену" in page.text
+    summary = page.context["athlete_summary"]
+    assert summary["counts"] == {"Выполнено": 1, "Частично": 1, "Пропущено": 1,
+                                 "Без отчёта": 1, "Сегодня без отчёта": 1}
+    assert summary["extra_count"] == 1
+    assert summary["effort"]["average"] == 6.3 and summary["effort"]["delta"] is None
+    assert summary["fatigue"]["delta"] == 3.5 and summary["pulse"]["average"] == 68
+    assert summary["high_fatigue"] == summary["low_sleep"] == 1
+    assert "Колено" in page.text and "Тянет при движении" in page.text
+    assert summary["measurements"][0]["delta"] is None
+    longer = coach.get(profile, params={"tab": "analysis", "summary_days": "30"}).context["athlete_summary"]
+    measurements = {row["label"]: row for row in longer["measurements"]}
+    assert measurements["Вес"]["value"] == 77.8 and measurements["Вес"]["delta"] == -.5
+    assert measurements["Талия"]["delta"] == -1 and measurements["Грудь"]["value"] is None
+    assert athlete.get(profile, params={"tab": "analysis"}).status_code == 403
+    model.assert_not_awaited()
 
 
 def test_new_data_during_generation_prevents_saving_outdated_draft(signed_in, monkeypatch):

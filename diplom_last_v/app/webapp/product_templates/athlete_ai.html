@@ -1,8 +1,8 @@
 {% set planning = tab == 'plan' %}
-<div class="work-grid analysis-grid{% if planning %} ai-plan-workspace{% endif %}"{% if planning %} id="ai-plan"{% endif %}>
+<div class="work-grid analysis-grid{% if planning %} ai-plan-workspace{% endif %}" id="{{ 'ai-plan' if planning else 'athlete-ai-analysis' }}">
   <section class="panel form-panel action-panel">
     {% set retry = request.state.analysis_retry|default({}) %}
-    <h2>{{ 'План с ИИ' if planning else 'Анализ тренировок и самочувствия' }}</h2>
+    <h2>{{ 'План с ИИ' if planning else 'Вопрос к ИИ' }}</h2>
     {% if planning %}
     <p>Занятий в неделю · {{ athlete.sessions_per_week }}</p>
     <div class="ai-links">
@@ -11,17 +11,16 @@
       <a class="text-link" href="/exercises">Упражнения</a>
     </div>
     {% else %}
-    <p>За последние 7 дней · отчётов о тренировках {{ week.training_log|length }} · отметок самочувствия {{ week.wellbeing_log|length }}</p>
-    {% if week.measurement_history %}<p>В анализ войдёт история веса и обхватов.</p>{% endif %}
-    <a class="text-link" href="?tab=journal">Открыть журнал</a>
+    <p class="help">ИИ читает записи за последние 7 дней и историю замеров. Можно попросить объяснить изменение или предложить правку плана.</p>
     {% endif %}
-    {% if retry %}<p class="analysis-state-message" role="alert">{% if retry.quota %}Сервис ИИ достиг лимита запросов. Попробуйте позже.{% elif planning %}ИИ не вернул корректный черновик. Попробуйте ещё раз.{% else %}Не удалось получить анализ. Попробуйте ещё раз.{% endif %}</p>{% endif %}
+    {% if retry %}<p class="analysis-state-message" role="alert">{% if retry.quota %}Сервис ИИ достиг лимита запросов. Попробуйте позже.{% elif planning %}ИИ не вернул корректный черновик. Попробуйте ещё раз.{% else %}Не удалось получить анализ от ИИ. Сводка по журналу доступна выше.{% endif %}</p>{% endif %}
     {% if planning and athlete.training_paused %}
     <p class="help">Снимите паузу в обзоре спортсмена, чтобы составить план.</p>
     {% else %}
     <form method="post" action="/athletes/{{ athlete.id }}/analysis" class="stack" data-async-label="{{ 'ИИ готовит черновик…' if planning else 'Анализируем журнал…' }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <details class="optional"{% if retry.notes %} open{% endif %}>
+      {% if not planning %}<input type="hidden" name="summary_days" value="{{ athlete_summary.days }}">{% endif %}
+      <details class="optional"{% if not planning or retry.notes %} open{% endif %}>
         <summary>{{ 'Указания на неделю' if planning else 'Что проверить' }}</summary>
         <label><span class="visually-hidden">{{ 'Указания на неделю' if planning else 'Что проверить' }}</span><textarea name="request_notes" rows="2" maxlength="1600" placeholder="{{ 'Например: в эту неделю занятия дома' if planning else 'Например: как менялась усталость после занятий' }}">{{ retry.notes or '' }}</textarea></label>
       </details>
@@ -205,6 +204,6 @@
       {% endif %}
     </article>
     {% if loop.last and not loop.first %}</details>{% endif %}
-    {% else %}<div class="panel empty-state">{{ 'Черновиков пока нет' if planning else 'Анализов пока нет' }}</div>{% endfor %}
+    {% else %}<div class="panel empty-state">{{ 'Черновиков пока нет' if planning else 'Ответ ИИ появится здесь после запроса.' }}</div>{% endfor %}
   </section>
 </div>

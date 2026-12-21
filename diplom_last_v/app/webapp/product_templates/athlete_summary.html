@@ -1,0 +1,139 @@
+{% macro number(value) %}{{ '%g'|format(value)|replace('.', ',') }}{% endmacro %}
+{% macro signed(value) %}{{ '+' if value > 0 else '−' if value < 0 else '' }}{{ number(value|abs) }}{% endmacro %}
+{% macro recorded(day) %}<time datetime="{{ day }}">{{ day|day }} {{ day[:4] }}</time>{% endmacro %}
+{% macro average(label, stat, unit) %}
+<div>
+  <dt>{{ label }}</dt>
+  {% if stat.average is not none %}
+  <dd><strong>{{ number(stat.average) }}</strong> {{ unit }}</dd>
+  <dd class="meta">По записям ({{ stat.count }}){% if stat.delta is not none %} · {{ signed(stat.delta) }} к прошлому периоду{% endif %}</dd>
+  {% else %}<dd class="meta">Нет данных</dd>{% endif %}
+</div>
+{% endmacro %}
+{% set summary = athlete_summary %}
+<section class="athlete-summary" id="athlete-summary" aria-labelledby="athlete-summary-title">
+  <div class="summary-header">
+    <div>
+      <h2 id="athlete-summary-title">Сводка по спортсмену</h2>
+      <p class="meta">{{ recorded(summary.start) }} — {{ recorded(summary.end) }}</p>
+    </div>
+    <nav class="summary-period" aria-label="Период сводки">
+      {% for days, label in [(7, '7 дней'), (30, '30 дней'), (90, '90 дней')] %}
+      <a class="button secondary compact" href="?tab=analysis&amp;summary_days={{ days }}#athlete-summary"{% if summary.days == days %} aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+      <a class="text-link" href="#athlete-ai-analysis">Спросить ИИ</a>
+    </nav>
+  </div>
+
+  <div class="summary-grid">
+    <div class="summary-activity">
+      <section class="panel summary-panel" aria-labelledby="summary-training-title">
+        <h3 id="summary-training-title">Выполнение плана</h3>
+        {% if summary.schedule %}
+        <p class="summary-highlight"><strong>{{ summary.counts['Выполнено'] }} из {{ summary.schedule|length }}</strong> занятий выполнено</p>
+        <dl class="summary-counts">
+          {% for status in ['Частично', 'Пропущено', 'Без отчёта', 'Сегодня без отчёта'] %}
+          {% if status != 'Сегодня без отчёта' or summary.counts[status] %}
+          <div><dt>{{ 'Без отчёта за прошедшие дни' if status == 'Без отчёта' else status }}</dt><dd>{{ summary.counts[status] }}</dd></div>
+          {% endif %}
+          {% endfor %}
+        </dl>
+        <details class="signal-evidence">
+          <summary>Занятия по плану</summary>
+          <ul class="summary-list">
+            {% for workout in summary.schedule %}
+            <li>{{ recorded(workout.date) }} · {{ workout.title }} · {{ workout.minutes }} мин по плану · {{ workout.status }}{% if workout.report_date and workout.report_date != workout.date %} · отчёт {{ recorded(workout.report_date) }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% else %}<p class="help">В этом периоде занятий по плану нет.</p>{% endif %}
+        <dl class="summary-averages">
+          {{ average('Среднее усилие (RPE)', summary.effort, '/ 10') }}
+          <div><dt>Вне плана</dt><dd><strong>{{ summary.extra_count }}</strong> по журналу</dd></div>
+        </dl>
+        {% if summary.reports %}
+        <details class="signal-evidence">
+          <summary>Отчёты и комментарии ({{ summary.reports|length }})</summary>
+          <ul class="summary-list">
+            {% for report in summary.reports %}
+            <li>{{ recorded(report.date) }} · {{ report.title }} · {{ report.status }}{% if report.rpe is not none %} · RPE {{ report.rpe }}/10{% endif %}
+              {% if report.notes %}<p class="record-note">{{ report.notes }}</p>{% endif %}
+              {% for exercise in report.exercise_results %}
+              <p class="record-note">{{ exercise.label }} · подходов {{ exercise.completed_sets }}{% if exercise.get('repetitions') is not none %} · {{ exercise.repetitions }} повт.{% endif %}{% if exercise.get('weight_kg') is not none %} · {{ number(exercise.weight_kg) }} кг{% endif %}{% if exercise.get('distance_m') is not none %} · {{ exercise.distance_m }} м{% endif %}{% if exercise.get('work_seconds') is not none %} · {{ exercise.work_seconds }} с{% endif %}</p>
+              {% endfor %}
+            </li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+      </section>
+
+      <section class="panel summary-panel" aria-labelledby="summary-wellbeing-title">
+        <h3 id="summary-wellbeing-title">Самочувствие</h3>
+        {% if summary.checkins %}
+        <p class="meta">Отметки за {{ summary.checkins|length }} из {{ summary.days }} дней</p>
+        <dl class="summary-averages">
+          {{ average('Средняя усталость', summary.fatigue, '/ 10') }}
+          {{ average('Средняя оценка сна', summary.sleep, '/ 10') }}
+          {{ average('Средний пульс', summary.pulse, 'уд/мин') }}
+        </dl>
+        {% set latest = summary.checkins[0] %}
+        <p class="help">Последняя отметка {{ recorded(latest.date) }} · усталость {{ latest.fatigue }}/10 · сон {{ latest.sleep_quality }}/10{% if latest.pulse is not none %} · пульс {{ latest.pulse }} уд/мин{% endif %}</p>
+        {% if summary.high_fatigue or summary.low_sleep %}
+        <p class="summary-alert">{% if summary.high_fatigue %}Высокая усталость · {{ summary.high_fatigue }} из {{ summary.checkins|length }}.{% endif %}{% if summary.low_sleep %} Низкая оценка сна · {{ summary.low_sleep }} из {{ summary.checkins|length }}.{% endif %}</p>
+        {% endif %}
+        <h4>Боль и жалобы</h4>
+        {% if summary.complaints %}
+        <ul class="summary-list summary-complaints">
+          {% for item in summary.complaints %}
+          <li>{{ recorded(item.date) }}{% if item.pain_location %} · {{ item.pain_location }}{% endif %}{% if item.pain_intensity %} · {{ item.pain_intensity }}/10{% endif %}
+            {% if item.pain %}<p class="record-note">{{ item.pain }}</p>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="help">В отметках за этот период боль не указана.</p>{% endif %}
+        <details class="signal-evidence">
+          <summary>Все отметки самочувствия</summary>
+          <ul class="summary-list">
+            {% for item in summary.checkins %}
+            <li>{{ recorded(item.date) }} · усталость {{ item.fatigue }}/10 · сон {{ item.sleep_quality }}/10{% if item.pulse is not none %} · пульс {{ item.pulse }} уд/мин{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% else %}
+        <p class="help">За этот период нет отметок о сне, усталости, пульсе и боли.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <section class="panel summary-panel summary-measurements" aria-labelledby="summary-measurements-title">
+      <h3 id="summary-measurements-title">Вес и обхваты</h3>
+      <table class="summary-metrics">
+        <thead><tr><th scope="col">Показатель</th><th scope="col">Последнее значение</th><th scope="col">За период</th></tr></thead>
+        <tbody>
+          {% for metric in summary.measurements %}
+          <tr>
+            <th scope="row">{{ metric.label }}</th>
+            <td>
+              {% if metric.value is not none %}
+              <strong>{{ number(metric.value) }} {{ metric.unit }}</strong>
+              <span class="meta">{% if metric.date %}{{ recorded(metric.date) }}{% else %}Из анкеты{% endif %}</span>
+              {% else %}<span class="meta">Нет данных</span>{% endif %}
+            </td>
+            <td>
+              {% if metric.delta is not none %}
+              <strong>{{ signed(metric.delta) }} {{ metric.unit }}</strong>
+              <span class="meta">{{ number(metric.first.value) }} {{ metric.unit }} на {{ recorded(metric.first.date) }}</span>
+              {% if metric.state == 'rapid' %}<span class="summary-alert">Изменение повторилось</span>{% endif %}
+              {% if metric.state == 'plateau' %}<span class="meta">Значения стабильны</span>{% endif %}
+              {% elif metric.in_period %}<span class="meta">Один замер</span>
+              {% else %}<span class="meta">Нет замеров</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <a href="?tab=journal" class="text-link">Открыть журнал</a>
+    </section>
+  </div>
+</section>
