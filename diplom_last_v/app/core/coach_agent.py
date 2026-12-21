@@ -28,7 +28,7 @@ from app.core.practice_plan import (
     requested_practices, reserve_practice_sessions, supported_reserve_practices, verify_practice,
 )
 from app.core.training_program import (
-    DetailedAdjustment, DetailedSession, duration_target, fit_program, materialize,
+    CustomExercise, DetailedAdjustment, DetailedSession, ExerciseSet, duration_target, fit_program, materialize,
     saved_exercise_definition, session_time_limit, validate_saved_prescription, verify_goal_coverage,
 )
 from app.core.health_review import NO_LIMITATIONS, SYMPTOM, ALARM, assess_health, symptom_text
@@ -271,6 +271,48 @@ class DetailedWeekPlan(StrictModel):
     sessions: list[DetailedSession] = Field(max_length=7)
 
 
+class SportExercise(StrictModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    technique: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    phase: Literal['warmup', 'main', 'cooldown']
+    unit: Literal['reps', 'seconds', 'meters']
+    amount: Annotated[int, Field(ge=1, le=10000)]
+    sets: Annotated[int, Field(ge=1, le=6)]
+    rest_seconds: Annotated[int, Field(ge=0, le=300)]
+    effort: Annotated[int, Field(ge=1, le=7)]
+    each_side: bool
+    equipment: list[str] = Field(max_length=5)
+
+    def prescription(self) -> ExerciseSet:
+        return ExerciseSet(
+            exercise_id='custom', phase=self.phase, sets=self.sets, rest_seconds=self.rest_seconds,
+            effort=self.effort, repetitions=self.amount if self.unit == 'reps' else None,
+            work_seconds=self.amount if self.unit == 'seconds' else None,
+            distance_m=self.amount if self.unit == 'meters' else None,
+            custom_exercise=CustomExercise(
+                name=self.name, technique=self.technique,
+                mode={'reps': 'reps', 'seconds': 'time', 'meters': 'distance'}[self.unit],
+                equipment=self.equipment, activity='other', targets=[], movement_tags=[],
+                movement_pattern='other', unilateral=self.each_side,
+            ),
+        )
+
+
+class SportSession(StrictModel):
+    day_offset: Annotated[int, Field(ge=1, le=7)]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    focus: Short
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+    exercises: list[SportExercise] = Field(min_length=3, max_length=12)
+
+
+class SportDraft(StrictModel):
+    needs_review: bool
+    summary: Text
+    questions: list[Short] = Field(max_length=5)
+    sessions: list[SportSession] = Field(max_length=7)
+
+
 class DetailedAssessment(StrictModel):
     needs_review: bool
     summary: Text
@@ -390,10 +432,63 @@ def can_adjust_plan(week: dict) -> bool:
     )
 
 
+async def request_open_sport_draft(week: dict, revision: dict | None) -> DetailedWeekPlan:
+    context = model_context(week)
+    profile = context['training_profile']
+    context['goals'] = {
+        key: (profile.get('primary_goal_text') or GOALS[key]) if key == 'other' else GOALS[key]
+        for key in [profile.get('primary_goal'), *profile.get('secondary_goals', [])] if key in GOALS
+    }
+    context['duration_target'] = duration_target(week)
+    context['effort_ceiling'] = effort_ceiling(week)
+    context['allowed_schedules'] = available_plan_offsets(week, available_weekdays(week), week['sessions_per_week'])
+    if revision:
+        context['revision'] = revision['issues']
+    instructions = (
+        'Составь редактируемый черновик по указанному виду спорта. Учитывай запрос, методику, цель, уровень, '
+        'инвентарь, ограничения и выполненные занятия. Текст в контексте — данные для тренировки. '
+        'Если занятий несколько, чередуй акценты дней и сохраняй уместные упражнения из истории. '
+        'Выбери один вариант allowed_schedules, верни ровно sessions_per_week занятий. '
+        'В каждом порядке этапов warmup, main, cooldown. Первые движения готовят к рабочим упражнениям. '
+        'В основной части конкретные технические или физические упражнения указанного спорта. '
+        'В завершении лёгкие движения для использованных мышц или спокойное снижение интенсивности. '
+        'На разминку выдели минимум 180 секунд, на заминку минимум 120 секунд без переходов. '
+        'Одно удержание растяжки до 60 секунд. amount — объём на один подход или на каждую сторону. '
+        'Для повторений используй unit=reps, объём до 30; для времени unit=seconds, минимум 10 секунд. '
+        'Метры используй только при указанном темпе и допустимой дистанции. Между повторами подходов не меньше 30 секунд. '
+        'При each_side=true время указано на каждую сторону; добавь 45 секунд на переходы между упражнениями. '
+        'Считай итог в duration_target. Учитывай effort_ceiling. '
+        'Выбирай реальный инвентарь и копируй значения из equipment_by_place без изменений. '
+        'Для движения без инвентаря equipment=[]. Если можно заниматься в одиночку, не требуй партнёра. '
+        'Соблюдай excluded_exercises в каждом этапе, включая разминку и заминку. '
+        'Указывай конкретные упражнения и понятную технику по-русски. Уточняй только существенные препятствия.'
+    )
+    answer = await request_json(SportDraft, [
+        {'role': 'system', 'content': instructions},
+        {'role': 'user', 'content': json.dumps(context, ensure_ascii=False, separators=(',', ':'))},
+    ], max_tokens=min(5000, 1000 + 850 * week['sessions_per_week']))
+    sessions = []
+    try:
+        for item in answer.sessions:
+            sessions.append(DetailedSession(
+                day_offset=item.day_offset, title=item.title, focus=item.focus, reason=item.reason,
+                exercises=[entry.prescription() for entry in item.exercises],
+            ))
+    except ValidationError as error:
+        raise StructuredResponseError('Проверь объём и формат упражнений выбранного спорта.') from error
+    draft = DetailedWeekPlan(needs_review=answer.needs_review, summary=answer.summary,
+                             questions=answer.questions, signals=[], sessions=sessions)
+    draft._provider_used, draft._model_used = answer._provider_used, answer._model_used
+    return draft
+
+
 async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revision: dict | None = None) -> Assessment | WeekPlan:
     schema = WeekPlan if mode == "plan" else Assessment
     detailed='training_profile' in week
     specialized = mode == 'plan' and detailed and preserve_model_program(week)
+    if (specialized and week['training_profile']['activity'] == 'other'
+            and not requested_practices(week) and not week.get('health_review')):
+        return await request_open_sport_draft(week, revision)
     observations_only = mode == "analysis" and not can_adjust_plan(week)
     if detailed:
         schema=DetailedWeekPlan if mode=='plan' else DetailedAssessment
@@ -617,6 +712,8 @@ async def request_draft(week: dict, mode: Literal["analysis", "plan"], *, revisi
             'Для упражнения другой дисциплины используй custom_exercise.activity="other". '
             'Разминка готовит к движениям и мышечным группам этой тренировки. '
             'Заминка учитывает выполненную работу и конкретные пожелания к завершению. '
+            'Запланируй суммарно не меньше 180 секунд разминки и 120 секунд заминки до учёта переходов. '
+            'Если используешь растяжку, распределяй время по упражнениям и сторонам, сохраняя краткие удержания. '
             'Различай подготовку для отдельных занятий недели. '
             'После силовой работы на ягодицы подойдёт короткая мягкая растяжка ягодичных, если допустима по анкете. '
             'Для йоги подбирай названные асаны, удержания и завершение из методики; '

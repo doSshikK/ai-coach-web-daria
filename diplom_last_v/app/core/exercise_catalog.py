@@ -102,7 +102,7 @@ def equipment_by_place(profile, *, include_custom=False):
             equipment.add('pool')
         if include_custom:
             for entry in re.split(r'[,;\n.!]+', text):
-                entry = normalize_exclusion(re.sub(r'^\s*(?:есть|только|доступны?)\s+', '', entry, flags=re.I))
+                entry = normalize_exclusion(re.sub(r'^\s*(?:есть|только|доступны?)\s+', '', entry, flags=re.I)).strip()
                 if re.search(r'\b(?:без|нет|только|отсутств\w*|недоступ\w*|кроме)\b', entry):
                     continue
                 equipment.update(part for part in re.split(r'\s+и\s+', entry)

@@ -138,7 +138,7 @@ async def test_unavailable_model_keeps_an_arbitrary_sport_out_of_general_reserve
 def test_custom_sport_uses_declared_equipment_and_preserves_its_preparation(detailed_week, concrete):
     profile = TrainingProfile(activity='other', activity_description='Бадминтон', primary_goal='other',
         primary_goal_text='Отработать работу ног на корте', level='intermediate', place='home',
-        limitations='Нет', equipment_description='Ракетка, волан, свободная площадка').model_dump()
+        limitations='Нет', equipment_description='Ракетка, волан, свободная площадка и отметка на полу').model_dump()
     detailed_week['training_profile'] = profile
     concrete.exercises = [
         ExerciseSet(exercise_id='custom', phase=phase, sets=1, repetitions=None, work_seconds=seconds,
@@ -148,17 +148,43 @@ def test_custom_sport_uses_declared_equipment_and_preserves_its_preparation(deta
                         movement_tags=[], movement_pattern='other', unilateral=False))
         for phase, name, seconds, equipment in (
             ('warmup', 'Приставные шаги в стойке бадминтона', 180, []),
-            ('main', 'Имитация замаха ракеткой с выходом в базу', 420, ['ракетка']),
-            ('cooldown', 'Расслабление предплечий после работы ракеткой', 120, []),
+            ('main', 'Имитация замаха ракеткой с выходом в базу', 420, ['ракетка', 'отметка на полу']),
+            ('cooldown', 'Расслабление предплечий после работы ракеткой', 55, []),
         )
     ]
     result = fit_program(concrete, detailed_week, fill_duration=True)
     assert [row['name'] for row in result['prescription']['exercises']] == [
         row.custom_exercise.name for row in concrete.exercises
     ]
+    assert result['prescription']['exercises'][-1]['work_seconds'] == 75
     concrete.exercises[1].custom_exercise.equipment = ['сетка']
     with pytest.raises(ValueError, match='оборудованию'):
         fit_program(concrete, detailed_week, fill_duration=True)
+
+
+@pytest.mark.asyncio
+async def test_custom_sport_uses_a_compact_model_response(detailed_week, monkeypatch):
+    detailed_week['training_profile'].update(activity='other', activity_description='Бадминтон')
+    moves = [
+        agent.SportExercise(name=name, phase=phase, technique='Работайте в ровном ритме.',
+            unit='seconds', amount=amount, sets=1, rest_seconds=0, effort=2,
+            each_side=False, equipment=equipment)
+        for phase, name, amount, equipment in (
+            ('warmup', 'Приставные шаги в стойке', 180, []),
+            ('main', 'Короткая подача ракеткой', 300, ['ракетка', 'волан']),
+            ('cooldown', 'Расслабление предплечий', 120, []),
+        )
+    ]
+    mocked = AsyncMock(return_value=agent.SportDraft(
+        needs_review=False, summary='Бадминтон', questions=[],
+        sessions=[agent.SportSession(day_offset=1, title='Бадминтон', focus='Короткая подача',
+                                    reason='Указание спортсмена.', exercises=moves)],
+    ))
+    monkeypatch.setattr(agent, 'request_json', mocked)
+    draft = await agent.request_draft(detailed_week, 'plan')
+    assert mocked.await_args.args[0] is agent.SportDraft
+    assert draft.sessions[0].exercises[1].custom_exercise.equipment == ['ракетка', 'волан']
+    assert draft.sessions[0].exercises[1].work_seconds == 300
 
 
 @pytest.mark.asyncio
@@ -394,7 +420,10 @@ async def test_custom_profile_fields_reach_generation_and_method_review(detailed
     )
     result = fit_program(concrete, detailed_week)
     detailed_week['previous_plan'] = [{**result, 'date': '2026-11-10'}]
-    called=AsyncMock(return_value=agent.MethodReview(verdict='passed', checks=['Цель'], issues=[], questions=[]))
+    called=AsyncMock(side_effect=[
+        agent.SportDraft(needs_review=False, summary='Подготовка', questions=[], sessions=[]),
+        agent.MethodReview(verdict='passed', checks=['Цель'], issues=[], questions=[]),
+    ])
     monkeypatch.setattr(agent,'request_json',called)
     await agent.request_draft(detailed_week,'plan')
     messages=called.await_args.args[1]

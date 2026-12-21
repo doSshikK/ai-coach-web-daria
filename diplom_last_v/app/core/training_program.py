@@ -74,7 +74,7 @@ class CustomExercise(BaseModel):
         tags = set(self.movement_tags)
         tags.update(tag for tag, pattern in MOVEMENT_NAMES.items()
                     if re.search(r'\b(?:' + pattern + ')', self.name, re.IGNORECASE))
-        equipment = {key if key in EQUIPMENT else normalize_exclusion(key) for key in self.equipment}
+        equipment = {key if key in EQUIPMENT else normalize_exclusion(key).strip() for key in self.equipment}
         equipment.update(equipment_from_name(self.name))
         if self.activity == 'swimming':
             equipment.add('pool')
@@ -441,6 +441,32 @@ def extend_program(program, week, elapsed, inventory):
     return changes
 
 
+def complete_contextual_phase(blocks, profile, shortage):
+    """Keep the model's movements and repair a shortfall within the described dose."""
+    for _, entry in reversed(blocks):
+        if entry.effort > 3 or entry.work_seconds is None:
+            continue
+        spec = entry.definition()
+        before = seconds_for(entry, profile)
+        if stretching(spec):
+            if entry.sets >= 6:
+                continue
+            sets = entry.sets + 1
+            rests = sets - 1 + sets * (spec['sides'] - 1)
+            seconds = math.ceil((before + shortage - rests * entry.rest_seconds) / (sets * spec['sides']))
+            if not 10 <= seconds <= entry.work_seconds:
+                continue
+            entry.sets, entry.work_seconds = sets, seconds
+        else:
+            repetitions = entry.sets * spec['sides']
+            extra = min(45, 3600 - entry.work_seconds, math.ceil(shortage / repetitions))
+            entry.work_seconds += extra
+        shortage -= seconds_for(entry, profile) - before
+        if shortage <= 0:
+            return True
+    return False
+
+
 def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> dict:
     """Fit generated exercise durations to the product limits before review."""
     program = program.model_copy(deep=True)
@@ -490,7 +516,10 @@ def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> 
         if measured >= minimum:
             continue
         if contextual_program and not week.get('health_review'):
-            raise ValueError(f'{PHASES[phase]} занимает меньше {minimum // 60} мин. Дополни её движениями из выбранной дисциплины.')
+            if not complete_contextual_phase(blocks, profile, minimum - measured):
+                raise ValueError(f'{PHASES[phase]} занимает меньше {minimum // 60} мин. Дополни её движениями из выбранной дисциплины.')
+            changes.append(f'{PHASES[phase]} · уточнено время выбранных движений.')
+            continue
         adjustment = next((entry for _, entry in blocks if entry.exercise_id in allowed and entry.work_seconds), None)
         if adjustment is not None:
             repetitions = adjustment.sets * BY_ID[adjustment.exercise_id]['sides']
