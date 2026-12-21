@@ -5,7 +5,7 @@ from app.core.exercise_catalog import (
     BY_ID, eligible, equipment_by_place, exercise_places, weekly_places,
 )
 from app.core.training_program import (
-    DetailedSession, ExerciseSet, duration_target, seconds_for,
+    DetailedSession, ExerciseSet, duration_target, seconds_for, warmup_exercise,
 )
 
 PRACTICE_NAMES = {'pilates': 'Пилатес на коврике', 'yoga': 'Хатха-йога'}
@@ -206,23 +206,21 @@ def reserve_practice_exercises(week, key, rotation, allowed, effort):
         return []
     side_work = key == 'pilates' and rotation % 2 and 'pilates_clam' in main
     if key == 'pilates':
-        warm = ('pilates_side_prep', 'pilates_rib_breath') if side_work else ('pilates_rib_breath', 'pilates_pelvic_clock')
+        warm = ('pilates_side_prep', 'pilates_rib_breath') if side_work else ('pilates_rib_breath',)
         close = 'pilates_side_release' if side_work else 'pilates_release'
         anchor = 'pilates_clam' if side_work else 'pilates_bridge'
     else:
         warm = ('yoga_cat_cow', 'yoga_balance_prep')
         close = 'yoga_rest' if rotation % 2 else 'yoga_savasana'
         anchor = 'yoga_tree_wall'
-    if not set((*warm, close)) <= accepted:
+    preparation = next((name for name in warm if name in accepted), None)
+    if preparation is None or close not in accepted:
         return []
     accessories = [name for name in main if name != anchor]
     shift = rotation % len(accessories)
     main = ([anchor] if anchor in main else []) + accessories[shift:] + accessories[:shift]
     long_practice = target['minutes'] >= 40
-    warmup = [
-        practice_entry(warm[0], 'warmup', phase_effort, amount=105 if key == 'pilates' else 13),
-        practice_entry(warm[1], 'warmup', phase_effort, amount=150 if long_practice else 90),
-    ]
+    warmup = warmup_exercise(preparation).model_copy(update={'effort': phase_effort})
     cooldown = [practice_entry(close, 'cooldown', phase_effort, amount=75 if side_work else 150)]
     best = []
     longest = 0
@@ -233,7 +231,7 @@ def reserve_practice_exercises(week, key, rotation, allowed, effort):
             amount = (6 if profile.get('level') == 'beginner' else 8) if mode == 'reps' else 30
             work.append(practice_entry(name, 'main', effort, sets=sets, amount=amount,
                                        rest=30 if mode == 'reps' else 20))
-            program = [*warmup, *work, *cooldown]
+            program = [warmup, *work, *cooldown]
             seconds = sum(seconds_for(exercise, profile) for exercise in program) + 45 * (len(program) - 1)
             if len(work) >= minimum and (target['near_target_minutes'] - 1) * 60 < seconds <= target['minutes'] * 60:
                 if seconds > longest:

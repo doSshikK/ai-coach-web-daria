@@ -17,16 +17,30 @@ PHASES = {'warmup':'Разминка','main':'Основная часть','cool
 STRETCH_HOLD_LIMIT_SECONDS = 60
 MIN_PHASE_SECONDS = {'warmup': 180, 'cooldown': 120}
 GENERIC_PHASE_EXERCISES = {'easy_walk', 'relax', 'march'}
-PHASE_CHOICES = {
-    'running': (('run_mobility', 'treadmill_easy'), ('ankle_reset', 'treadmill_easy')),
-    'treadmill': (('run_mobility', 'treadmill_easy'), ('treadmill_easy', 'ankle_reset')),
-    'cycling': (('easy_pedal', 'cycling', 'lower_mobility'), ('easy_pedal', 'cycling', 'ankle_reset')),
-    'lower': (('lower_mobility', 'run_mobility'), ('hip_reset', 'ankle_reset')),
-    'mixed': (('joint_warmup', 'lower_mobility', 'shoulder_warmup'), ('hip_reset', 'upper_reset')),
-    'upper': (('shoulder_warmup',), ('upper_reset',)),
-    'glutes': (('glute_prep', 'lower_mobility'), ('glute_stretch', 'hip_reset')),
+WARMUP_CHOICES = {
+    'running': ('running_march', 'calf_raise', 'march'),
+    'treadmill': ('treadmill_easy', 'running_march', 'march'),
+    'cycling': ('easy_pedal', 'cycling'),
+    'legs': ('chair_squat', 'glute_bridge', 'calf_raise'),
+    'glutes': ('glute_bridge', 'side_lying_abduction', 'heel_slide'),
+    'pull': ('band_row', 'thoracic_rotation', 'bird_dog'),
+    'push': ('wall_pushup', 'incline_pushup'),
+    'core': ('dead_bug', 'bird_dog', 'heel_slide'),
+    'mobility': ('thoracic_rotation', 'hip_reset'),
 }
-TIMED_PREPARATION = GENERIC_PHASE_EXERCISES | {key for phases in PHASE_CHOICES.values() for keys in phases for key in keys}
+COOLDOWN_CHOICES = {
+    'running': ('ankle_reset', 'treadmill_easy'),
+    'treadmill': ('treadmill_easy', 'ankle_reset'),
+    'cycling': ('easy_pedal', 'cycling', 'ankle_reset'),
+    'lower': ('hip_reset', 'ankle_reset'),
+    'mixed': ('hip_reset', 'upper_reset'),
+    'upper': ('upper_reset',),
+    'glutes': ('glute_stretch', 'hip_reset'),
+}
+COOLDOWN_EXERCISES = GENERIC_PHASE_EXERCISES | {'shoulder_warmup'} | {
+    key for choices in COOLDOWN_CHOICES.values() for key in choices
+}
+COMBINED_WARMUPS = {'joint_warmup', 'glute_prep', 'run_mobility', 'lower_mobility', 'shoulder_warmup', 'relax'}
 Short = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=160)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=100)]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
@@ -142,7 +156,45 @@ class DetailedAdjustment(ProgramContent):
     session_id: int = Field(ge=1)
 
 
-def phase_exercise(phase, main, allowed, seconds, *, generic=True, treadmill=False):
+def warmup_exercise(key, *, max_sets=3):
+    """One movement at a light effort, with time computed from its actual volume."""
+    spec = BY_ID[key]
+    minimum = MIN_PHASE_SECONDS['warmup']
+    if spec['mode'] == 'time':
+        return ExerciseSet(exercise_id=key, phase='warmup', sets=1, work_seconds=minimum,
+                           repetitions=None, distance_m=None, rest_seconds=0, effort=2)
+    sets = min(3, max_sets)
+    breaks = sets * spec['sides'] - 1
+    rep_seconds = spec['seconds_per_rep'] * spec['sides']
+    repetitions = min(10, minimum // (sets * rep_seconds))
+    rest = math.ceil((minimum - sets * repetitions * rep_seconds) / breaks) if breaks else 0
+    return ExerciseSet(exercise_id=key, phase='warmup', sets=sets, repetitions=repetitions,
+                       work_seconds=None, distance_m=None, rest_seconds=rest, effort=2)
+
+
+def warmup_focus(main, fallback):
+    first = main[0]
+    targets = set(first['targets'])
+    if fallback in ('running', 'treadmill', 'cycling'):
+        return fallback
+    if 'knee_flexion' in first['tags']:
+        return 'legs'
+    if 'glutes' in targets:
+        return 'glutes'
+    if first.get('movement_pattern') in ('push', 'pull'):
+        return first['movement_pattern']
+    if first['id'] in ('forearm_plank', 'side_plank', 'dead_bug', 'bird_dog', 'heel_slide'):
+        return 'core'
+    if 'flexibility' in targets:
+        return 'mobility'
+    if 'legs' in targets:
+        return 'legs'
+    return 'pull' if 'back' in targets else 'push'
+
+
+def phase_exercise(phase, main, allowed, seconds, *, generic=True, treadmill=False, max_sets=3):
+    if not main:
+        return None
     activities = {spec['activity'] for spec in main}
     if 'swimming' in activities:
         return None
@@ -159,11 +211,15 @@ def phase_exercise(phase, main, allowed, seconds, *, generic=True, treadmill=Fal
         focus = 'mixed' if upper else 'lower'
     else:
         focus = 'upper'
-    index = 0 if phase == 'warmup' else 1
-    options = PHASE_CHOICES[focus][index]
+    if phase == 'warmup':
+        options = WARMUP_CHOICES[warmup_focus(main, focus)]
+        if generic:
+            options += ('march',)
+        key = next((key for key in options if key in allowed), None)
+        return warmup_exercise(key, max_sets=max_sets) if key else None
+    options = COOLDOWN_CHOICES[focus]
     if generic:
-        options += (('march', 'easy_walk', 'shoulder_warmup') if index == 0 else
-                    ('relax', 'easy_walk', 'shoulder_warmup'))
+        options += ('relax', 'easy_walk', 'shoulder_warmup')
     key = next((key for key in options if key in allowed), None)
     if key is None:
         return None
@@ -400,11 +456,10 @@ def extend_program(program, week, elapsed, inventory):
             changes.append(f"{spec['name']} · добавлен рабочий блок по цели занятия.")
     if elapsed < floor and target['minutes'] >= 45:
         for work in program.exercises:
-            if (work.phase == 'main' or work.exercise_id not in TIMED_PREPARATION or not work.work_seconds
+            if (work.phase != 'cooldown' or work.exercise_id not in COOLDOWN_EXERCISES or not work.work_seconds
                     or work.sets != 1 or stretching(work.definition())):
                 continue
-            allotted = 540 if work.phase == 'warmup' else 360
-            extra = max(0, min(allotted - work.work_seconds, floor - elapsed, limit - elapsed))
+            extra = max(0, min(360 - work.work_seconds, floor - elapsed, limit - elapsed))
             if extra:
                 work.work_seconds += extra
                 elapsed += extra
@@ -428,7 +483,7 @@ def extend_program(program, week, elapsed, inventory):
     # For long fitness sessions, a short conditioning block can close the gap
     # while keeping the strength volume within the experience-level limit.
     remaining = floor - elapsed
-    if (target['minutes'] >= 75 and 300 <= remaining <= 945
+    if (target['minutes'] >= 75 and 300 <= remaining <= 1320
             and profile.get('activity', 'fitness') in ('auto', 'fitness')
             and len(program.exercises) < 12 and 'easy_pedal' not in used
             and eligible(profile, [BY_ID['easy_pedal']])
@@ -467,6 +522,60 @@ def complete_contextual_phase(blocks, profile, shortage):
     return False
 
 
+def select_warmup(program, week, main, inventory, treadmill, contextual_program):
+    profile = week['training_profile']
+    review = week.get('health_review') or {}
+    max_sets = review.get('max_sets', 6)
+    max_effort = min(3, review.get('max_effort', 3))
+    minimum = MIN_PHASE_SECONDS['warmup']
+    swimming = any(spec['activity'] == 'swimming' for spec in main)
+    catalogue = {choice for choices in WARMUP_CHOICES.values() for choice in choices}
+    available = {spec['id'] for spec in eligible(profile) if spec['id'] in catalogue
+                 and (not inventory or exercise_places(spec, inventory))}
+    if review:
+        available.intersection_update(review['exercise_ids'])
+    if not contextual_program and not swimming:
+        warmup = phase_exercise('warmup', main, available, minimum, generic=False,
+                                treadmill=treadmill, max_sets=max_sets)
+        if warmup:
+            return warmup
+
+    candidates = []
+    for entry in program.exercises:
+        if entry.phase != 'warmup':
+            continue
+        spec = entry.definition()
+        if (spec['id'] in COMBINED_WARMUPS or not eligible(profile, [spec])
+                or (inventory and not exercise_places(spec, inventory))
+                or (swimming and spec['activity'] != 'swimming')
+                or (review and spec['id'] not in review['exercise_ids'])):
+            continue
+        candidates.append(entry)
+    if not candidates:
+        raise ValueError('Укажите одно упражнение для разминки по основной части занятия.')
+
+    activity = {spec['activity'] for spec in main}
+    targets = {target for spec in main for target in spec['targets']}
+    selected = max(candidates, key=lambda entry: (entry.definition()['activity'] in activity,
+                   bool(targets.intersection(entry.definition()['targets']))))
+    warmup = selected.model_copy(update={'sets': min(max_sets, selected.sets),
+                                         'effort': min(max_effort, selected.effort)})
+    spec = warmup.definition()
+    elapsed = seconds_for(warmup, profile)
+    # Keep one movement even when the response specified too little preparation.
+    if warmup.work_seconds is not None and not stretching(spec):
+        if elapsed > 300:
+            warmup.sets, warmup.work_seconds = 1, 300 // spec['sides']
+        elif elapsed < minimum:
+            warmup.work_seconds += math.ceil((minimum - elapsed) / (warmup.sets * spec['sides']))
+    else:
+        while seconds_for(warmup, profile) < minimum and warmup.sets < max_sets:
+            warmup.sets += 1
+    if not minimum <= seconds_for(warmup, profile) <= 300:
+        raise ValueError('Подберите объём одного упражнения так, чтобы разминка занимала от 3 до 5 минут.')
+    return warmup
+
+
 def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> dict:
     """Fit generated exercise durations to the product limits before review."""
     program = program.model_copy(deep=True)
@@ -485,7 +594,7 @@ def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> 
             reduced_main_volume |= entry.phase == 'main'
             changes.append(f"{exercise['name']} · удержание сокращено до {entry.work_seconds} сек.")
     profile = week['training_profile']
-    allowed = TIMED_PREPARATION.intersection(spec['id'] for spec in eligible(profile))
+    allowed = COOLDOWN_EXERCISES.intersection(spec['id'] for spec in eligible(profile))
     if week.get('health_review'):
         allowed.intersection_update(week['health_review']['exercise_ids'])
     main = [entry.definition() for entry in program.exercises if entry.phase == 'main']
@@ -499,7 +608,14 @@ def fit_program(program: ProgramContent, week: dict, *, fill_duration=False) -> 
         allowed = {key for key in allowed if exercise_places(BY_ID[key], inventory)}
     treadmill = bool(places) and all('treadmill' in inventory[place] for place in places)
     contextual_program = week.get('preserve_model_program') or profile.get('activity') == 'other'
+    warmups = [entry for entry in program.exercises if entry.phase == 'warmup']
+    warmup = select_warmup(program, week, main, inventory, treadmill, contextual_program)
+    if warmups != [warmup]:
+        program.exercises = [warmup, *(entry for entry in program.exercises if entry.phase != 'warmup')]
+        changes.append(f"Разминка · {warmup.definition()['name']} по основной части.")
     for phase, minimum in MIN_PHASE_SECONDS.items():
+        if phase == 'warmup':
+            continue
         blocks = [(index, entry) for index, entry in enumerate(program.exercises) if entry.phase == phase]
         measured = sum(seconds_for(entry, profile) + (45 if index else 0) for index, entry in blocks)
         generic = GENERIC_PHASE_EXERCISES

@@ -47,14 +47,7 @@ def stage_seconds(week, *, longer=True):
     target = session_time_limit(week)
     if not longer or target < 40:
         return 180, 120
-    return min(540, target * 6), min(360, target * 4)
-
-
-def preparation_sets(main, extended):
-    if not extended:
-        return []
-    return [entry(key, 'warmup', 1, 8, 0, 0, 2)
-            for key in main if BY_ID[key]['mode'] == 'reps'][:min(2, max(0, 10 - len(main)))]
+    return 180, min(360, target * 4)
 
 
 def reserve_goals(profile):
@@ -146,8 +139,6 @@ def reserve_sessions(week, offsets):
                 cooldown = phase_exercise('cooldown', definitions, available, cooldown_seconds)
                 if warmup is None or cooldown is None:
                     continue
-            prepared = preparation_sets(main, longer_strength and maximum >= 60 and level != 'beginner')
-            # A preparation set only belongs in the plan if its working exercise fits as well.
             budget = limit - seconds_for(warmup, profile) - seconds_for(cooldown, profile) - 45
             exercises = []
             for key in main:
@@ -161,17 +152,15 @@ def reserve_sessions(week, offsets):
                     block = entry(key, 'main', sets, reps, seconds, rest if BY_ID[key]['mode'] == 'reps' else 30,
                                   4 if level == 'beginner' else 5, step)
                     cost = seconds_for(block, profile) + 45
-                    cost += sum(seconds_for(item, profile) + 45 for item in prepared if item.exercise_id == key)
                     if cost <= budget:
                         exercises.append(block)
                         budget -= cost
                         break
             if exercises:
-                used = {item.exercise_id for item in exercises}
                 sessions.append(DetailedSession(day_offset=offset, title=focus,
                     focus=f'{PLACE_FOCUS[place]}: {focus.lower()}.',
                     reason='Стартовый объём по цели, уровню и доступному оборудованию.',
-                    exercises=[warmup, *(item for item in prepared if item.exercise_id in used), *exercises, cooldown]))
+                    exercises=[warmup, *exercises, cooldown]))
                 break
     return sessions
 
@@ -273,12 +262,11 @@ def reserve_health_sessions(week, offsets):
             else:
                 main = [key for key in dict.fromkeys(preferred) if key in available][:2]
             definitions = [BY_ID[key] for key in main]
-            warmup = phase_exercise('warmup', definitions, available, warmup_seconds)
+            warmup = phase_exercise('warmup', definitions, available, warmup_seconds, max_sets=review['max_sets'])
             cooldown = phase_exercise('cooldown', definitions, available, cooldown_seconds)
             if warmup is None or cooldown is None:
                 continue
-            prepared = preparation_sets(main, longer_strength and minutes >= 60 and profile['level'] != 'beginner')
-            budget = minutes * 60 - warmup_seconds - cooldown_seconds - 45
+            budget = minutes * 60 - seconds_for(warmup, profile) - seconds_for(cooldown, profile) - 45
             blocks = []
             for key in main:
                 if blocks and minutes * 60 - budget >= near_target_seconds:
@@ -290,7 +278,6 @@ def reserve_health_sessions(week, offsets):
                     block = entry(key, 'main', count, 10, seconds, rest if BY_ID[key]['mode'] == 'reps' else 20,
                                   review['max_effort'])
                     cost = seconds_for(block, profile) + 45
-                    cost += sum(seconds_for(item, profile) + 45 for item in prepared if item.exercise_id == key)
                     if cost <= budget:
                         blocks.append(block)
                         budget -= cost
@@ -298,13 +285,12 @@ def reserve_health_sessions(week, offsets):
             if not blocks or (whole_body and relevant and len(blocks) < 2):
                 continue
             groups = health_main_groups({block.exercise_id for block in blocks})
-            used = {block.exercise_id for block in blocks}
             focus = ', '.join(HEALTH_GROUP_LABELS[group] for group in groups) or BY_ID[blocks[0].exercise_id]['name'].lower()
             name = f'Силовые · {focus}' if relevant else BY_ID[blocks[0].exercise_id]['name']
             sessions.append(DetailedSession(day_offset=offset, title=name,
                 focus=f'{PLACE_FOCUS[place]}: {focus}.',
                 reason='Рабочая часть подобрана по цели и инвентарю. Допустимость нагрузки проверяет тренер.',
-                exercises=[warmup, *(item for item in prepared if item.exercise_id in used), *blocks, cooldown]))
+                exercises=[warmup, *blocks, cooldown]))
             break
     return sessions
 

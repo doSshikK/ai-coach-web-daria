@@ -105,7 +105,7 @@
         {% if data.duration_target and session.minutes < data.duration_target.near_target_minutes %}
         <p class="help">Ориентир {{ data.duration_target.minutes }} мин. {% if data.source == 'catalogue' and data.health_review %}Черновик короче из-за подбора упражнений с учётом жалоб и ограничения до {{ data.health_review.max_sets }} подходов на упражнение.{% else %}Проверьте расчётный объём и обоснование более короткого занятия.{% endif %}</p>
         {% endif %}
-        {% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}<details class="signal-evidence"><summary>Почему это занятие</summary><p>{{ session.reason }}</p></details>
+        {% if session.prescription %}{{ program_table(session.prescription) }}{% else %}<p class="record-note">{{ session.instructions }}</p>{% endif %}
         {% if item.can_approve and not athlete.training_paused and session.prescription %}
         <details class="optional">
           <summary>Редактировать черновик занятия</summary>

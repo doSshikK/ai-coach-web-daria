@@ -1118,8 +1118,6 @@ main.welcome-frame { width:min(1200px,calc(100% - 64px)); padding-top:28px; padd
 .program-table td:first-child {min-width:180px;}
 .program-table small {display:block;margin-top:6px;color:var(--muted);}
 .program-phase th {padding-top:18px;color:var(--primary);}
-.program-progression {padding:14px 0;}
-.program-progression p {margin-top:12px;font-size:.88rem;}
 .program-editor-row {display:grid;grid-template-columns:2fr 1.3fr repeat(4,minmax(70px,1fr));gap:10px;padding-block:16px;border-bottom:1px solid var(--line);}
 .program-editor-row>label:first-child {grid-column:span 3;}
 .program-editor-row>label:nth-child(2) {grid-column:span 3;}

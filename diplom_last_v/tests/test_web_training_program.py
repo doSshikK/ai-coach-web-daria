@@ -113,10 +113,14 @@ def test_filled_intake_can_publish_a_catalogue_draft_when_the_model_fails(signed
     draft = analysis['payload']
     assert draft['source'] == 'catalogue' and draft['method_check']['status'] == 'manual'
     assert 'Резервный черновик по анкете и каталогу' in response.text
+    for label in ('Время включает работу', 'Как программа уложена', 'Следующий шаг и прогрессия', 'Почему это занятие'):
+        assert label not in response.text
     assert len(draft['draft_sessions']) == 3
     for session in draft['draft_sessions']:
         assert session['minutes'] <= 35
-        assert 'db_rdl' not in {e['exercise_id'] for e in session['prescription']['exercises']}
+        rows = session['prescription']['exercises']
+        assert 'db_rdl' not in {e['exercise_id'] for e in rows}
+        assert sum(row['phase'] == 'warmup' for row in rows) == 1
     original = draft['draft_sessions'][0]
     assert original['title'] not in athlete.get(path + '?tab=plan').text
     assert original['title'] not in athlete.get(path + '/training.ics').text

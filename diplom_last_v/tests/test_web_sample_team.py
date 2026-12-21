@@ -84,6 +84,7 @@ def test_import_refuses_wrong_owner_or_existing_login(config, monkeypatch, mode)
 
 def test_program_upgrade_keeps_user_edits_history_accounts_and_method(config,monkeypatch):
     from app.webapp import sample_program_upgrade
+    monkeypatch.setattr(store, 'today', lambda: date(2026, 12, 17))
     store.initialize()
     with store.connection() as db:
         db.execute("UPDATE athletes SET goal='Моя отредактированная цель' WHERE name LIKE 'Дмитриева%'")

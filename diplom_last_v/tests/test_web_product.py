@@ -269,7 +269,8 @@ def test_generated_week_requires_review_and_is_applied_once(signed_in, monkeypat
     monkeypatch.setattr(coach_agent, "request_draft", model)
     draft = coach.post(f"{profile}/analysis", data={"mode": "plan"})
     assert draft.status_code == 200 and "Утвердить неделю" in draft.text
-    assert "Бег с ходьбой 1" in draft.text and "Разминка · около 5 мин" in draft.text
+    assert "Бег с ходьбой 1" in draft.text and "Разминка · около 3 мин" in draft.text
+    assert "Марш с подъёмом коленей" in draft.text
     assert "Бег с ходьбой" not in athlete.get(f"{profile}?tab=plan").text
     assert athlete.post(f"{profile}/analysis", data={"mode": "plan"}).status_code == 403
     assert athlete.post(f"{profile}/analyses/1/review", data={"review": "approved"}).status_code == 403

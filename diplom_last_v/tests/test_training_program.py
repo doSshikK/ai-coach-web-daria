@@ -73,7 +73,8 @@ def test_reserve_scales_full_body_plan_toward_ninety_minutes(detailed_week):
     session = reserve_sessions(detailed_week, (1,))[0]
     workout = fit_program(session, detailed_week, fill_duration=True)
     assert target['near_target_minutes'] <= workout['minutes'] <= target['minutes']
-    assert all(row['work_seconds'] <= 540 for row in workout['prescription']['exercises'] if row['work_seconds'])
+    warmup = [row for row in workout['prescription']['exercises'] if row['phase'] == 'warmup']
+    assert len(warmup) == 1 and warmup[0]['estimated_seconds'] <= 300
     detailed_week['hard_limits']['max_session_minutes'] = 35
     assert duration_target(detailed_week) == {'minutes': 35, 'near_target_minutes': 25}
     short = materialize(reserve_sessions(detailed_week, (1,))[0], detailed_week)
@@ -122,6 +123,7 @@ async def test_reserve_uses_the_trainer_practice_and_tailors_phases(detailed_wee
         assert requested - 10 <= session['minutes'] <= requested
         rows = session['prescription']['exercises']
         assert all(row['exercise_id'].startswith(prefix) and row['effort'] <= 4 for row in rows)
+        assert sum(row['phase'] == 'warmup' for row in rows) == 1
         assert rows[-1]['exercise_id'] in ending
     assert {s['prescription']['exercises'][-1]['exercise_id'] for s in result['draft_sessions']} == ending
 
@@ -152,12 +154,14 @@ def test_custom_sport_uses_declared_equipment_and_preserves_its_preparation(deta
             ('cooldown', 'Расслабление предплечий после работы ракеткой', 55, []),
         )
     ]
-    result = fit_program(concrete, detailed_week, fill_duration=True)
-    assert [row['name'] for row in result['prescription']['exercises']] == [
+    expected_names = [
         row.custom_exercise.name for row in concrete.exercises
     ]
+    concrete.exercises.insert(0, entry('march', 'warmup', seconds=180))
+    result = fit_program(concrete, detailed_week, fill_duration=True)
+    assert [row['name'] for row in result['prescription']['exercises']] == expected_names
     assert result['prescription']['exercises'][-1]['work_seconds'] == 75
-    concrete.exercises[1].custom_exercise.equipment = ['сетка']
+    concrete.exercises[2].custom_exercise.equipment = ['сетка']
     with pytest.raises(ValueError, match='оборудованию'):
         fit_program(concrete, detailed_week, fill_duration=True)
 
@@ -224,18 +228,23 @@ async def test_measurement_review_keeps_dates_and_proposal(detailed_week, concre
 
 
 @pytest.mark.parametrize(('activity', 'place', 'main', 'phases'), [
-    ('running', 'gym', 'treadmill_run', ('run_mobility', 'treadmill_easy')),
-    ('running', 'outdoors', 'easy_run', ('run_mobility', 'ankle_reset')),
+    ('running', 'gym', 'treadmill_run', ('treadmill_easy', 'treadmill_easy')),
+    ('running', 'outdoors', 'easy_run', ('running_march', 'ankle_reset')),
     ('cycling', 'gym', 'cycling', ('easy_pedal', 'easy_pedal')),
-    ('fitness', 'home', 'glute_bridge', ('glute_prep', 'glute_stretch')),
+    ('fitness', 'home', 'glute_bridge', ('glute_bridge', 'glute_stretch')),
 ])
 def test_generated_phases_follow_working_exercises(detailed_week, concrete, activity, place, main, phases):
     profile = detailed_week['training_profile']
     profile.update(activity=activity, place=place)
     if activity != 'fitness':
         concrete.exercises[1] = entry(main, 'main', seconds=900, effort=4)
+    concrete.exercises[0].work_seconds = 540
+    concrete.exercises.insert(1, entry('joint_warmup', 'warmup', seconds=180))
     prescription = fit_program(concrete, detailed_week)['prescription']
     assert (prescription['exercises'][0]['exercise_id'], prescription['exercises'][-1]['exercise_id']) == phases
+    warmup = [row for row in prescription['exercises'] if row['phase'] == 'warmup']
+    assert len(warmup) == 1 and warmup[0]['estimated_seconds'] == 180
+    assert any(row['phase'] == 'main' and row['exercise_id'] == main for row in prescription['exercises'])
     assert prescription['estimated_seconds'] <= detailed_week['session_minutes'] * 60
 
 
@@ -332,7 +341,7 @@ def test_time_fit_reduces_sets_only_and_exposes_the_change(detailed_week,concret
     assert value['minutes']==10
     assert value['prescription']['exercises'][1]['sets']==3
     assert value['prescription']['time_adjustments']
-    assert value['prescription']['exercises'][0]['work_seconds']==180
+    assert value['prescription']['exercises'][0]['estimated_seconds']==180
     assert concrete.exercises[1].sets==4
 
 

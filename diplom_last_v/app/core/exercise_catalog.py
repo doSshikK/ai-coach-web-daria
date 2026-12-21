@@ -145,6 +145,9 @@ def item(key, name, mode, targets, technique, equipment=(), activity='fitness', 
 
 CATALOG = [
  item('march','Ходьба на месте','time',('whole_body','endurance'), 'Шагайте в удобном темпе, постепенно добавляя работу рук.'),
+ item('running_march','Марш с подъёмом коленей','time',('legs','endurance'),
+      'Поочерёдно поднимайте колени на удобную высоту и мягко опускайте стопы. Плавно добавляйте темп, сохраняя ровное дыхание.',
+      activity='running',tags=('knee_flexion',)),
  item('joint_warmup','Суставная подготовка','time',('whole_body','flexibility'), 'Плавно вращайте плечи и голеностопы, затем выполните неглубокие приседания без веса.',tags=('knee_flexion',)),
  item('shoulder_warmup','Разминка плеч и лопаток','time',('back','whole_body'), 'Круговые движения плечами и мягкое сведение лопаток, без рывков.'),
  item('glute_bridge','Ягодичный мост на полу','reps',('glutes','legs'), 'Лёжа, стопы на полу. Поднимайте таз усилием ягодиц, не переразгибая поясницу.'),
