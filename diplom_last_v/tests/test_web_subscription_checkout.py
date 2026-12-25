@@ -11,6 +11,10 @@ def test_subscription_and_profile_use_product_copy_and_checkout_navigation(signe
     assert 'Тарифы и подписка' in page.text and 'История оплат' in page.text
     assert 'href="/subscription/checkout?plan=pro"' in page.text
     assert 'id="checkout-dialog"' in page.text
+    assert '1\u00a0490\u00a0₽' in page.text
+    assert 'До 50 активных спортсменов' in page.text
+    assert '150 запусков ИИ за 30 дней' in page.text
+    assert 'докупить 100 запусков ИИ за 490\u00a0₽' in page.text
     for path in ('/subscription','/subscription/checkout?plan=pro','/profile'):
         text=coach.get(path).text.lower()
         assert 'демо' not in text and 'учебный доступ' not in text and 'ненастоящ' not in text
@@ -20,8 +24,10 @@ def test_checkout_price_is_server_defined_and_payment_is_unavailable(signed_in):
     coach,_,_,_=signed_in
     page=coach.get('/subscription/checkout?plan=pro&price=1&period_days=365')
     assert page.status_code==200
-    assert page.context['pro_plan']=={'code':'pro','name':'AI Coach Pro','price':990,'period_days':30}
-    assert 'Оплатить 990 ₽' in page.text
+    assert page.context['pro_plan']['price'] == 1490
+    assert page.context['pro_plan']['period_days'] == 30
+    assert 'Оплатить 1\u00a0490\u00a0₽' in page.text
+    assert '150 запусков ИИ за 30 дней' in page.text
     assert 'type="button" disabled aria-describedby="payment-availability"' in page.text
     assert 'name="payment_method" value="card"' in page.text
     assert 'name="payment_method" value="sbp"' in page.text

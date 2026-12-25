@@ -1,6 +1,6 @@
 {% extends 'layout.html' %}
 {% from 'icons.html' import icon %}
-{% from 'checkout_parts.html' import checkout %}
+{% from 'checkout_parts.html' import checkout, rubles %}
 {% block title %}Подписка · AI Coach{% endblock %}
 {% block content %}
 <a class="back-link" href="/settings#subscription">К настройкам аккаунта</a>
@@ -8,7 +8,21 @@
 <section class="panel subscription-current"><span class="current-plan-icon">{{ icon('users') }}</span><div><span class="plan-label">Текущий тариф</span><h2>Базовый <span class="badge positive">Активен</span></h2><p class="help">Команда, календарь и журнал тренировок в одном месте.</p></div><div class="current-plan-price"><strong>0 ₽</strong><span>без ограничения срока</span></div></section>
 <div class="subscription-plans">
   <section class="panel form-panel tariff-card"><span class="tariff-icon">{{ icon('users') }}</span><p class="plan-label">Всё для старта</p><h2>Базовый</h2><p class="plan-description">Организуйте работу с командой и соберите данные о тренировках.</p><p class="plan-price">0 ₽ <span>/ бесплатно</span></p><span class="button secondary current-tariff-label">Ваш текущий тариф</span><ul><li>{{ icon('check') }} Кабинеты тренера и спортсменов</li><li>{{ icon('check') }} Приглашение спортсменов</li><li>{{ icon('check') }} План тренировок и календарь</li><li>{{ icon('check') }} Журнал и оценки самочувствия</li></ul></section>
-  <section class="panel form-panel tariff-card pro-plan"><div class="recommended-plan">{{ icon('spark') }} ИИ-помощник тренера</div><span class="tariff-icon">{{ icon('spark') }}</span><p class="plan-label">Больше времени на команду</p><h2>Pro</h2><p class="plan-description">Анализируйте нагрузку и готовьте персональные планы с помощью ИИ.</p><p class="plan-price">{{ pro_plan.price }} ₽ <span>/ {{ pro_plan.period_days }} дней</span></p><a class="button primary choose-pro" href="/subscription/checkout?plan=pro" data-open-checkout>Выбрать Pro {{ icon('arrow') }}</a><ul><li>{{ icon('check') }} Все возможности базового тарифа</li><li>{{ icon('check') }} ИИ-разбор тренировочной недели</li><li>{{ icon('check') }} Персональный черновик плана</li><li>{{ icon('check') }} Проверка по методике тренера</li><li>{{ icon('check') }} Наблюдения с источниками из журнала</li></ul></section>
+  <section class="panel form-panel tariff-card pro-plan">
+    <div class="recommended-plan">{{ icon('spark') }} ИИ-помощник тренера</div>
+    <span class="tariff-icon">{{ icon('spark') }}</span>
+    <p class="plan-label">Больше времени на команду</p>
+    <h2>Pro</h2>
+    <p class="plan-description">Анализируйте нагрузку и готовьте персональные планы с помощью ИИ.</p>
+    <p class="plan-price">{{ rubles(pro_plan.price) }} <span>/ {{ pro_plan.period_days }} дней</span></p>
+    <a class="button primary choose-pro" href="/subscription/checkout?plan=pro" data-open-checkout>Выбрать Pro {{ icon('arrow') }}</a>
+    <ul>
+      <li>{{ icon('check') }} До {{ pro_plan.athlete_limit }} активных спортсменов</li>
+      <li>{{ icon('check') }} {{ pro_plan.included_ai_runs }} запусков ИИ за {{ pro_plan.period_days }} дней</li>
+      <li>{{ icon('check') }} Один запуск — черновик плана или анализ спортсмена</li>
+    </ul>
+    <p class="help">После запуска оплаты можно будет докупить {{ pro_plan.extra_ai_runs }} запусков ИИ за {{ rubles(pro_plan.extra_ai_price) }}.</p>
+  </section>
 </div>
 <section class="panel billing-history" id="billing-history" aria-labelledby="billing-heading"><div class="section-head"><div><h2 id="billing-heading">История оплат</h2><p class="help">Платежи и документы по подписке</p></div></div><div class="billing-empty"><span>{{ icon('card') }}</span><div><h3>Пока нет оплаченных заказов</h3><p>После оплаты здесь появятся сведения о платеже.</p></div></div></section>
 <dialog class="checkout-dialog" id="checkout-dialog" aria-labelledby="checkout-heading">{{ checkout(pro_plan,account,true) }}</dialog>

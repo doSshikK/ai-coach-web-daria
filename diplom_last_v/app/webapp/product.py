@@ -52,7 +52,16 @@ MONTHS = ("янв.", "февр.", "марта", "апр.", "мая", "июня",
 TABS = {"overview": "Обзор", "calendar": "Календарь", "plan": "План", "journal": "Журнал",
         "analysis": "Анализ", "intake": "Анкета"}
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
-PRO_PLAN = {"code": "pro", "name": "AI Coach Pro", "price": 990, "period_days": 30}
+PRO_PLAN = {
+    "code": "pro",
+    "name": "AI Coach Pro",
+    "price": 1490,
+    "period_days": 30,
+    "athlete_limit": 50,
+    "included_ai_runs": 150,
+    "extra_ai_runs": 100,
+    "extra_ai_price": 490,
+}
 PLAN_POLICY_VERSION = 5
 NOTICES = {
     "registered": "Кабинет тренера создан. Добавьте первого спортсмена.",
